@@ -86,3 +86,16 @@ b4f63dc8 Merge branch 'develop' into addon-ai-tag
 - 影響判定: `manifest.jsonl` の `character` レコードが 732 → 1511 件、`work_type_definitions` が 28 → 29 件に増加。レコードのフィールド名集合、`manifest-training.jsonl`・`image-index.json`・`index.json`・works JSON のキー構造は旧版と同一（キーパスの差分なし）。参照パスと API の変更なし。
 - 実施した変更: なし（最適化不要。スキーマ・フィールド名・参照パスに変化がなく、データ件数の増加のみのため）。
 - テスト結果: `GEMINI_API_KEY= OPENAI_API_KEY= NOVELAI_API_KEY= python -m pytest tests -q` → 119 passed
+
+## 追加同期（11:55・手動。CreationsDB Issue #28 のクローズを受けて）
+
+| サブモジュール | 旧 | 新 | 結果 |
+|---|---|---|---|
+| `_creations-ai` | 7dbd599 | 0100f30 | FF で取り込み |
+| `_creations-ai/creations-db` | d6ca65e | a2d3a3f | CreationsAI 0100f30 が固定する版へ追従 |
+
+### 最適化メモ
+
+- 取り込んだ更新: CreationsDB #28 の対応。NumberTales の完成絵ごとに確認済みの登場人物と形態を記録し、CreationsAI が `images.arts[].characters` に投影した。
+- 実施した変更: なし。`images.arts[]` の既存の項目にキーが足されただけで、パスと既存キーは変わらない。このリポジトリは部位図では `tails_unit` だけを使い、完成絵の選び方にも影響しない。
+- テスト結果: `tests/test_*.py` を `.venv` で個別に実行 → 119/119 passed（API キーは空）。
