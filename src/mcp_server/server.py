@@ -107,6 +107,9 @@ class InputImage(_Base):
 
 
 _PART = "物の部分の名前（40 文字まで）"
+Form = Literal["humanoid", "corefolder"]
+_FORM = ("変形前の形態（ナンバーテールズなど、形態を持つ作品だけ。humanoid: ヒューマノイド / corefolder: コアフォルダ。"
+         "省くと humanoid。shapechange_list_characters の forms にある形態から選ぶ）")
 
 
 class Parts(_Base):
@@ -157,7 +160,7 @@ class GenerateCharacterInput(_Common):
                                                        "寸法を持たない変形で、layout は single、amount と size は既定のまま。"
                                                        "変形先の参考画像は images の role: object で渡せる")
     face: Optional[Literal["keep", "none"]] = Field(None, description="物品化で顔を残すか（既定 keep: 物の表面に顔を描く / none: 描かない）。object のときだけ")
-    form: Optional[Literal["humanoid", "corefolder"]] = Field(None, description="変形前の形態")
+    form: Optional[Form] = Field(None, description=_FORM)
     state: str = Field("", max_length=200, description="変形前の姿の状態。shapechange_list_characters の states にある名前"
                                                        "（afterChanged, beasted など）か、体型と着用物だけを変える自由な文。省くと既定の状態")
     costume: str = Field("", max_length=200, description="変形前の姿の衣装。shapechange_list_characters の costumes にある名前"
@@ -203,6 +206,7 @@ class JointSubject(_Base):
     id: str = Field(..., description="番号・バッジ、または名前の一部")
     mode: Optional[int] = Field(None, ge=0, le=15, description="形状番号。object とどちらか一方を指定する")
     object: str = Field("", max_length=60, description="物品化の変形先の名前（例: ベッド）。mode とどちらか一方を指定する")
+    form: Optional[Form] = Field(None, description=_FORM + "。全員共通の form より優先する")
     state: str = Field("", max_length=200, description="このキャラクターの変形前の状態（単体生成の state と同じ）")
     face: Optional[Literal["keep", "none"]] = Field(None, description="物品化で顔を残すか。object のときだけ")
     arms: Optional[Limb] = Field(None, description="このキャラクターの腕の扱い（省くと全員の arms）")
@@ -222,6 +226,8 @@ class JointSubject(_Base):
 class GenerateJointInput(_Common):
     subjects: list[JointSubject] = Field(..., min_length=2, max_length=4,
                                          description="キャラクターごとの形状（mode）か物（object）。混ぜてもよい")
+    form: Optional[Form] = Field(None, description=_FORM + "。全員共通の既定で、subjects[].form が優先する"
+                                                         "（形態を持たない作品の子には効かない）")
     composition: Literal["showcase", "scene"] = Field(
         "showcase", description="showcase: 全員を同じ床に並べる（既定）/ scene: scene に書いた場面へ全員を溶け込ませる"
                                 "（置き方とキャラクターどうしの関係は scene に書く。scene が必須）")
@@ -250,6 +256,7 @@ _KEEP = "省くと前回の値を引き継ぎ、渡すと前回の値と入れ�
 
 class SubjectChange(_Base):
     index: int = Field(..., ge=1, le=4, description="何体目のキャラクターか（1 始まり。前回の subjects の順）")
+    form: Optional[Literal["humanoid", "corefolder", ""]] = Field(None, description="このキャラクターの変形前の形態")
     state: Optional[str] = Field(None, max_length=200)
     face: Optional[Literal["keep", "none", ""]] = None
     arms: Optional[Literal["keep", "fold", "hide", ""]] = None
@@ -284,6 +291,8 @@ class IterateInput(_Base):
     scene: Optional[str] = Field(None, max_length=600, description=_KEEP)
     style: Optional[str] = Field(None, max_length=300, description=_KEEP)
     composition: Optional[Literal["showcase", "scene"]] = Field(None, description=_KEEP)
+    form: Optional[Literal["humanoid", "corefolder", ""]] = Field(
+        None, description="変形前の形態。合同では全員共通の既定。" + _KEEP)
     state: Optional[str] = Field(None, max_length=200, description="単体の状態。" + _KEEP)
     costume: Optional[str] = Field(None, max_length=200, description="単体の衣装。" + _KEEP)
     subjects: list[SubjectChange] = Field(default_factory=list, max_length=4,
@@ -359,7 +368,7 @@ async def shapechange_generate_character(params: GenerateCharacterInput) -> str:
 
 @mcp.tool(name="shapechange_generate_joint", annotations={"title": "形状変化イラストを生成（合同）", **_WRITE})
 async def shapechange_generate_joint(params: GenerateJointInput) -> str:
-    """2〜4 体を 1 枚に描く。キャラクターごとに別の形状を指定できる。課金を伴う。
+    """2〜4 体を 1 枚に描く。キャラクターごとに別の形状と形態（コアフォルダ姿など。subjects[].form）を指定できる。課金を伴う。
     images の入力画像は、全員を描く清書でだけ使う（赤入れが反映されたかの検査は行わない）。"""
     data = params.model_dump()
     dry_run = data.pop("dry_run")
@@ -379,7 +388,7 @@ async def shapechange_generate_from_natural(params: GenerateFromNaturalInput) ->
 async def shapechange_iterate(params: IterateInput) -> str:
     """以前の実行と同じ指定で、その完成画像を起点に Stage 3〜5 をやり直す。課金を伴う。
     変える点は revisions の文か、起点の画像に赤で描き込んだ画像（images の role: markup）で伝える。両方あれば両方使う。
-    腕・脚・表情・parts・tail_layout などの描き方の指定は、同じ名前の引数で上書きできる（合同は subjects に index を添える）。
+    腕・脚・表情・parts・tail_layout・形態（form）などの描き方の指定は、同じ名前の引数で上書きできる（合同は subjects に index を添える）。
     quick: true は起点の画像の編集 1 回だけ。サーバーが止まったあとの実行も、GCS に残っていれば起点にできる。"""
     changes, subject_changes = params.changes(), params.subject_changes()
     if not (params.revisions or changes or subject_changes or any(image.role == "markup" for image in params.images)):

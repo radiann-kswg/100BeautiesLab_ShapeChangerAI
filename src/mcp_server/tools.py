@@ -93,9 +93,9 @@ def _without(argv: list[str], flags: tuple[str, ...], options: tuple[str, ...]) 
 
 #: 改稿で上書きできる描き方の指定（何を描くか＝キャラクター・形状・物・layout は変えられない）。
 CHANGEABLE = ("arms", "legs", "appendages", "face", "parts", "tail_layout", "expression", "cues", "cue_note",
-              "extra", "scene", "style", "composition", "state", "costume")
+              "extra", "scene", "style", "composition", "form", "state", "costume")
 #: 合同の改稿で、キャラクターごとに上書きできる指定。
-SUBJECT_CHANGEABLE = ("state", "face", "arms", "legs", "appendages", "parts", "expression", "tail_layout")
+SUBJECT_CHANGEABLE = ("form", "state", "face", "arms", "legs", "appendages", "parts", "expression", "tail_layout")
 
 
 def _empty(value: Any) -> bool:
@@ -325,6 +325,8 @@ def list_characters(work: str | None = None) -> list[dict[str, Any]]:
             continue
         entry = {"work": record.get("work_key"), "badge": dataset.full_badge(record),
                  "id": dataset.identity_label(record), "name": dataset.display_name(record)}
+        if forms := [form for form in dataset.FORMS if form in ((record.get("ai_hints") or {}).get("forms") or {})]:
+            entry["forms"] = forms                         # 選べる形態（form に渡す）
         if states := dataset.state_names(record):          # 名前で選べる状態（state に渡す）
             entry["states"] = states
         if '"Costume"' in json.dumps((record.get("data") or {}).get("AppearanceDetail") or []):

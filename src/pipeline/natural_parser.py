@@ -1,6 +1,6 @@
 """pipeline/natural_parser.py — 自然文の依頼を、パイプラインの引数に読み替える。
 
-「85(ハッコ)が箱化している様子」のような文から、キャラクター・形状・構図を LLM に抜き出させる。
+「85(ハッコ)が箱化している様子」のような文から、キャラクター・形状・形態・構図を LLM に抜き出させる。
 複数の形状に読める言葉（箱化、球体化など）は、下の表の代表の形状に決め打ちする。読み替えた
 結果は ``interpretation`` として返し、呼び出し側が利用者に示す（違っていれば形状番号で出し直せる）。
 """
@@ -49,6 +49,9 @@ def _instruction(text: str) -> str:
         "[抜き出し方]\n"
         "- subjects: 登場するキャラクターごとに 1 件。character は番号やバッジ（例: 85, 2B）があればそれ、"
         "無ければ書かれている名前。mode は形状番号。形状が 1 つしか書かれていなければ全員に同じ番号を入れる。\n"
+        "- subjects[].form: そのキャラクターの変形前の形態。コアフォルダ（コアフォルダー・コアフォルダ姿・獣の姿）なら "
+        "corefolder、ヒューマノイド（ヒューマノイド姿・人型・人の姿）なら humanoid。依頼文に書かれていなければ null。"
+        "「2 人ともコアフォルダ姿」のように全員にかかる書き方なら、全員に同じ値を入れる。\n"
         "- subjects[].object: 形状ではなく、家具・道具・乗り物などの物になる依頼（物品化。例: ソファになる、ベッド化）なら、"
         "その物の名前を入れ、mode は null にする。上の形状の表に当てはまる言葉なら object は null。\n"
         "- subjects[].parts: 物品化で、体の部位が物のどの部分になるかが書かれていれば（例: 肘掛けが腕、背もたれが胴）、"
@@ -64,7 +67,7 @@ def _instruction(text: str) -> str:
         "- scene: 場所や背景の指定。無ければ空文字。\n"
         "- extra: 上のどれにも入らない作画の指定。無ければ空文字。\n"
         "次の JSON だけを返してください:\n"
-        '{"subjects": [{"character": "85", "mode": 0, "object": null, "parts": {}, "expression": "", '
+        '{"subjects": [{"character": "85", "mode": 0, "form": null, "object": null, "parts": {}, "expression": "", '
         '"tail_layout": ""}], "layout": "single", "arms": null, "legs": null, '
         '"appendages": null, "composition": "showcase", "scene": "", "extra": ""}'
     )
@@ -83,6 +86,10 @@ def parse_request(text: str, ask: Ask | None = None, work_key: str | None = None
         if not token or not (name or (isinstance(mode, int) and mode in modes)):
             raise ValueError(f"依頼文からキャラクターと形状を読み取れませんでした: {item}")
         entry: dict[str, Any] = {"object": name} if name else {"mode": mode}
+        record = dataset.find_any(token, work_key)
+        # 形態は、その子が形態を持つときだけ使う（ほかの作品の子に読み違えた形態を当てない）
+        if item.get("form") in dataset.FORMS and item["form"] in ((record.get("ai_hints") or {}).get("forms") or {}):
+            entry["form"] = item["form"]
         parts = item.get("parts") if isinstance(item.get("parts"), dict) else {}
         parts = {key: " ".join(str(value).split()) for key, value in parts.items() if key in PARTS and value}
         if parts and name:                       # 部位の割り当ては物品化だけ
@@ -90,7 +97,7 @@ def parse_request(text: str, ask: Ask | None = None, work_key: str | None = None
         for key in ("expression", "tail_layout"):
             if isinstance(item.get(key), str) and item[key].strip():
                 entry[key] = " ".join(item[key].split())[:MAX_DETAIL]
-        subjects.append((dataset.find_any(token, work_key), entry))
+        subjects.append((record, entry))
     if not subjects:
         raise ValueError("依頼文からキャラクターを読み取れませんでした。番号か名前を含めてください。")
 
@@ -101,6 +108,7 @@ def parse_request(text: str, ask: Ask | None = None, work_key: str | None = None
     if len(subjects) == 1:
         argv = ["--badge", badge(first), "--work", first["work_key"]]
         argv += [f"--object={entry['object']}"] if "object" in entry else ["--mode", str(entry["mode"])]
+        argv += ["--form", entry["form"]] if "form" in entry else []
         argv += [f"--part={key}={value}" for key, value in entry.get("parts", {}).items()]
         argv += [f"--{key.replace('_', '-')}={entry[key]}" for key in ("expression", "tail_layout") if key in entry]
     else:
@@ -131,6 +139,7 @@ def parse_request(text: str, ask: Ask | None = None, work_key: str | None = None
         "interpretation": {
             "subjects": [{"character": dataset.display_name(record), "badge": badge(record),
                           "mode": item.get("mode"),
+                          **({"form": item["form"]} if "form" in item else {}),
                           "shape": f"物品化「{item['object']}」" if "object" in item else modes[item["mode"]]["name_ja"],
                           **{key: item[key] for key in ("parts", "expression", "tail_layout") if key in item}}
                          for record, item in subjects],
