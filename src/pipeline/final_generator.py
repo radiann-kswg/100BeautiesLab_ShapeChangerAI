@@ -35,7 +35,7 @@ RETRY_HEADER = (
     "前回の清書で、次の問題が見つかりました。これを解消して、最初から清書し直してください。\n"
 )
 
-#: 完成画像を見て、やり直しが要る指摘（形状の崩れ）を返す関数。
+#: 完成画像を見て、やり直しが要る指摘（形状の崩れ・赤入れの未反映・尾の本数・番号の重複）を返す関数。
 Review = Callable[[Path], list[str] | None]
 
 
@@ -105,7 +105,7 @@ def generate_finals(
         if redo_issues is not None and len(redo_issues) < len(issues):
             synth[index] = redo
             entry["kept"] = redo.name
-        notes.append(f"形状の指摘があったため清書をやり直しました（{image.name} → {redo.name}）。"
+        notes.append(f"やり直しの対象の指摘があったため清書をやり直しました（{image.name} → {redo.name}）。"
                      f"完成画像にしたのは {entry['kept']}。")
 
     exported: list[Path] = []

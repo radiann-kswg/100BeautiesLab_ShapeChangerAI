@@ -4,8 +4,8 @@
 
 | 役割 | 意味 | 枚数 | Stage 3 | Stage 4 | Stage 5 |
 | --- | --- | --- | --- | --- | --- |
-| ``base`` | 加筆の起点 | 1 | ○（先頭） | × | ○ |
-| ``markup`` | ``base`` に描き込んだ赤入れ（``base`` が必須） | 1 | ○ | ○ | × |
+| ``base`` | 加筆の起点 | 1 | ○（先頭） | × | ○（赤入れがあれば×） |
+| ``markup`` | ``base`` に描き込んだ赤入れ（``base`` が必須） | 1 | ○ | ○ | ○（起点の代わり） |
 | ``composition`` | 構図参考。グレースケールにして渡す | 1 | ○ | × | × |
 | ``reference`` | 生成画像と関係のない参考。``note``（用途）が必須 | 3 | ○ | × | ○ |
 | ``object`` | 物品化の変形先の参考（``--object`` のときだけ） | 1 | ○ | ○ | ○ |
@@ -47,7 +47,7 @@ OBJECT_PROVENANCES = {
 #: 役割 → (プロンプトでの呼び名, 枚数の上限, 渡すステージ)。並びは参照に添付する順。
 ROLES: dict[str, tuple[str, int, tuple[int, ...]]] = {
     "base": ("加筆の起点", 1, (3, 5)),
-    "markup": ("赤入れ（加筆の起点への指示書き）", 1, (3, 4)),
+    "markup": ("赤入れ（加筆の起点への指示書き）", 1, (3, 4, 5)),
     "composition": ("構図参考（グレースケール）", 1, (3,)),
     "reference": ("参考画像", 3, (3, 5)),
     "object": ("変形先の参考（物の形と素材感）", 1, (3, 4, 5)),
@@ -159,6 +159,9 @@ def resolve(
             raise ValueError(f"{where}: 役割 reference には note（何の参考にするか）が必要です。")
         if len(note) > MAX_NOTE:
             raise ValueError(f"{where}: note は {MAX_NOTE} 文字までです。")
+        subject = item.get("subject")                 # 合同の物品化で、どのキャラクターの変形先の参考か（1 始まり）
+        if subject is not None and (role != "object" or not isinstance(subject, int) or not 1 <= subject <= 4):
+            raise ValueError(f"{where}: subject（何体目のキャラクターか。1〜4）は、役割 object の画像だけに付けられます。")
         path, key = item.get("path"), item.get("object_key")
         if bool(path) == bool(key):
             raise ValueError(f"{where}: path（references/ か outputs/ の中）か object_key（GCS）のどちらか一方を指定してください。")
@@ -185,15 +188,17 @@ def resolve(
             "path": None, "rel": next(iter(source.values())), "official": False,
             "role": f"{label}（用途: {note}）" if role == "reference" else label,
             "kind": role, "stages": stages, "note": note, "provenance": provenance, "source": source,
-            "license": license_note, "source_url": source_url,
+            "license": license_note, "source_url": source_url, "subject": subject,
             "data": data, "mime": detected[1], "width": width, "height": height,
             "sha256": hashlib.sha256(data).hexdigest(),
         })
 
     for role, (label, limit, _) in ROLES.items():
-        count = sum(1 for image in images if image["kind"] == role)
-        if count > limit:
-            raise ValueError(f"役割 {role}（{label}）は {limit} 枚までです（{count} 枚指定されています）。")
+        for subject in {image.get("subject") for image in images if image["kind"] == role}:
+            count = sum(1 for image in images if image["kind"] == role and image.get("subject") == subject)
+            if count > limit:
+                per = f"{subject} 体目のキャラクターに" if subject else ""
+                raise ValueError(f"役割 {role}（{label}）は {per}{limit} 枚までです（{count} 枚指定されています）。")
     base = next((image for image in images if image["kind"] == "base"), None)
     markup = next((image for image in images if image["kind"] == "markup"), None)
     if markup:
@@ -209,7 +214,18 @@ def resolve(
                 f"赤入れの画像の縦横比が加筆の起点と {ASPECT_TOLERANCE:.0%} 以上違います"
                 f"（起点 {base_size[0]}×{base_size[1]}、赤入れ {markup['width']}×{markup['height']}）。"
                 "起点の画像にそのまま描き込んだものを渡してください。")
+        if base:
+            base["stages"] = without_final(base["stages"])
     return images
+
+
+def without_final(stages: tuple[int, ...]) -> tuple[int, ...]:
+    """赤入れがあるときの、加筆の起点のステージ。清書（Stage 5）には渡さず、赤入れを渡す。
+
+    起点には消したい物が写ったままで、清書がそれを描き戻した（2026-11-24 の 63 のソファで、赤入れで消した
+    ブーツが 2 回とも完成画像に戻った）。構図は検査を通ったラフが引き継いでいる。
+    """
+    return tuple(stage for stage in stages if stage != 5)
 
 
 def describe(image: dict[str, Any]) -> dict[str, Any]:
@@ -221,6 +237,7 @@ def describe(image: dict[str, Any]) -> dict[str, Any]:
         **credit,
         "bytes": len(image["data"]), "width": image["width"], "height": image["height"], "sha256": image["sha256"],
         "stages": list(image["stages"]), "grayscale": image["kind"] == "composition",
+        **({"subject": image["subject"]} if image.get("subject") else {}),
     }
 
 

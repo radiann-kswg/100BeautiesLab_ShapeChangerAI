@@ -89,18 +89,24 @@ def test_scene_and_cues_are_limited_to_one_finished_figure():
         (["--badge", "58", "--mode", "14", "--composition", "scene", "--scene", CARDS, "--amount", "0.5"], "single"),
         (["--badge", "58", "--mode", "14", "--cues", "face,nose"], "nose"),
         (["--joint", "85:0,73:3", "--cues", "face"], "1 体"),
-        (["--joint", "85:0,73:3", "--composition", "scene", "--scene", CARDS], "1 体"),
+        (["--joint", "85:0,73:3", "--composition", "scene"], "--scene"),
     ):
         code, _, err = _run(argv + ["--dry-run"])
         assert code == 2 and word in err, (argv, err[-200:])
     code, out, _ = _run(["--joint", "85:0,73:3", "--dry-run"])
     # 合同は、1 体ずつのラフに既定の手がかりを渡す（選び直しは、まだ受け付けない）
     assert code == 0 and out.count("[見分ける手がかり]") == 2 and "[構図: 場面に溶け込む]" not in out
+    # 合同の場面（#13）は、全員を描く清書だけで使う。1 体ずつのラフは場面なしで並べる構図のまま
+    preview = shape_pipeline.preview(["--joint", "85:0,73:ソファ", "--composition", "scene", "--scene", "寝室"])
+    assert all("[構図: 場面に溶け込む]" not in subject["prompt"] for subject in preview["subjects"])
+    joint = preview["joint_preview"]["prompt"]
+    assert "2 体を、[場面] の中に溶け込ませて描く" in joint and "物品化「ソファ」" in joint and "Mode 00" in joint
+    assert "重ならないように並べる" not in joint
 
 
 def test_inspection_reads_the_same_cues_and_allows_overlap_in_a_scene():
     vision = _fake_vision([_OK])
-    vision.measurements = [{"tail_tips_visible": 0, "figure_count": 4}]      # 周りのカードまで数え、尾は面の絵柄
+    vision.measurements = [{"tail_tips": [{}] * 0, "figure_count": 4}]      # 周りのカードまで数え、尾は面の絵柄
     with tempfile.TemporaryDirectory() as tmp:
         code, out, _ = _run(["--badge", "58", "--mode", "14", "--composition", "scene", "--scene", CARDS,
                              "--cues", "face,palette", "--rough-count", "1", "--skip-canva", "--out", tmp],
@@ -145,15 +151,18 @@ def test_object_inspection_does_not_count_scene_objects_or_unselected_tails():
 
 
 def test_measured_counts_respect_the_scene_and_the_tail_cue():
-    character, measured = {"tail_count": 8}, {"tail_tips_visible": 3, "figure_count": 5}
+    character = {"tail_count": 8}
+    measured = {"tail_tips": [{"position": "左"}] * 3, "figure_count": 5,
+                "numbers": [{"text": "7", "position": "カード"}, {"text": "7", "position": "別のカード"}]}
     scene = cues.apply(build_object_spec("ソファ"), "scene", ["face", "tail"])
-    result = {"missing": [], "composition_issues": []}
+    result = {"missing": [], "composition_issues": [], "violations": []}
     correction_generator._measured_issues(measured, character, result, scene)
     assert result["missing"] and result["composition_issues"] == []          # 尾は手がかり。体数は数えない
+    assert result["violations"] == []                                        # 場面の物（カード）の数字は重複に数えない
     hidden = cues.apply(build_object_spec("ソファ"), "scene", ["face"])
-    result = {"missing": [], "composition_issues": []}
+    result = {"missing": [], "composition_issues": [], "violations": []}
     correction_generator._measured_issues(measured, character, result, hidden)
-    assert result == {"missing": [], "composition_issues": []}
+    assert result == {"missing": [], "composition_issues": [], "violations": []}
     number = correction_generator._cue_lines(cues.apply(build_object_spec("ソファ"), "showcase", ["number"]))
     assert "読める位置に、設定の字形で描かれていること" in number and "[構図: 場面に溶け込む]" not in number
 
