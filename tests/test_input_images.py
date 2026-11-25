@@ -125,8 +125,8 @@ def test_roles_provenance_and_counts_are_checked_before_generation():
                    {"object_key": "jpeg", "role": "reference", "note": "床の  タイルの\n質感", **own}], files)
     assert [image["kind"] for image in ok] == ["base", "markup", "reference"]
     assert ok[2]["role"] == "参考画像（用途: 床の タイルの 質感）" and ok[2]["mime"] == "image/jpeg"
-    # 赤入れがあるときは、加筆の起点を清書に渡さず、赤入れを渡す（#14）
-    assert ok[0]["path"] is None and ok[0]["stages"] == (3,) and ok[1]["stages"] == (3, 4, 5)
+    # 赤入れを生成に渡すのはラフだけ。加筆の起点も清書には渡さない（#14。どちらも消したい物が写っている）
+    assert ok[0]["path"] is None and ok[0]["stages"] == (3,) and ok[1]["stages"] == (3,)
 
     # 出所は毎回必須。第三者の素材は、値として用意していない
     _refused([{"object_key": "base", "role": "base"}], "provenance", files)
@@ -204,7 +204,7 @@ def test_each_stage_gets_only_the_images_for_its_role():
     assert inputs == ["base_01.png", "composition_01.png", "markup_01.png", "reference_01.jpg"]
     assert [(item["role"], item["provenance"], item["stages"]) for item in meta["input_images"]] == [
         ("reference", "own_photo", [3, 5]), ("composition", "own_work", [3]),
-        ("markup", "own_work", [3, 4, 5]), ("base", "own_generated", [3])]
+        ("markup", "own_work", [3]), ("base", "own_generated", [3])]
 
     rough, fix, regen, synth = painter.calls
     # Stage 3: 加筆の起点 → 赤入れ → 構図参考 → 公式画像 → 参考画像
@@ -215,19 +215,18 @@ def test_each_stage_gets_only_the_images_for_its_role():
                      "参照3（構図参考）からは、ポーズ・配置・画角だけを借りる",
                      "は「床のタイルの質感」のためだけに使う", "公式の参照画像と設定資料を採る"):
         assert expected in rough["prompt"], expected
-    # Stage 4: ラフを起点にした修正には公式画像と赤入れだけ。作り直しはラフと同じ参照
+    # Stage 4: ラフを起点にした修正には公式画像だけ（赤入れはブーツなどを描き戻すので渡さない）。作り直しはラフと同じ参照
     assert fix["references"][0]["role"] == "修正対象のラフ"
-    assert set(_kinds(fix["references"][1:])) == {"official", "markup"}
+    assert set(_kinds(fix["references"][1:])) == {"official"}
     assert "- 参照1: 修正対象のラフ" in fix["prompt"] and "構図参考" not in fix["prompt"]
-    assert "床のタイル" not in fix["prompt"] and "赤い印と指示の文字そのものは絵に描かない" in fix["prompt"]
+    assert "床のタイル" not in fix["prompt"] and "赤入れ" not in fix["prompt"]
     assert _kinds(regen["references"]) == kinds
-    # Stage 5: ラフ → 赤入れ → 公式画像 → 参考画像。赤入れがあれば加筆の起点は渡さない（消した物を描き戻すため。#14）
+    # Stage 5: ラフ → 公式画像 → 参考画像。赤入れも加筆の起点も渡さない（どちらにも消したい物が写っていて、
+    # 清書が描き戻した。#14）。直した点は検査を通ったラフにある
     kinds5 = _kinds(synth["references"])
-    assert kinds5[:3] == ["rough", "rough", "markup"] and kinds5[-1] == "reference"
-    assert "base" not in kinds5 and "composition" not in kinds5
-    assert "- 参照1: 検査を通ったラフ" in synth["prompt"]
-    assert "参照3（赤入れ）は、加筆の起点の絵に赤で指示を描き込んだもの" in synth["prompt"]
-    assert "（加筆の起点）からは" not in synth["prompt"] and "構図参考" not in synth["prompt"]
+    assert kinds5[:2] == ["rough", "rough"] and kinds5[-1] == "reference"
+    assert not {"base", "markup", "composition"} & set(kinds5)
+    assert "- 参照1: 検査を通ったラフ" in synth["prompt"] and "赤入れ" not in synth["prompt"]
     assert synth["prompt"].endswith(final_prompt)
     # 検査は、赤入れが直ったか・印が残っていないかも見る
     inspection = next(call for call in vision.seen if "検査係" in call["text"])
