@@ -858,7 +858,8 @@ def execute(
                 return None
             if final_issues(found):
                 print(f"[WARN] Stage 5: {image.name} の検査で指摘がありました: {' / '.join(final_issues(found))}")
-            return retry_issues(found)
+            # 数えられなかった絵は、数えられなかった分だけ指摘が少なく見える。判定できないものとして扱う
+            return None if found["unverified"] else retry_issues(found)
 
         print(f"[INFO] Stage 5: 完成画像を {args.count} 枚清書します。")
         stage5 = generate_finals(

@@ -402,8 +402,9 @@ def inspect_final(image: Path, *, character: dict[str, Any], spec: dict[str, Any
     if analysis.get("error"):
         found["error"] = analysis["error"]
     # 検査か数えが失敗した完成画像を「指摘なし」で返さない（2026-11-25 の 57 の真球で、Vision が尾を数えるのを
-    # 断り、7 本に届かない絵が ok になった）。「未確認:」はやり直しのきっかけにはしない
+    # 断り、7 本に届かない絵が ok になった）。``unverified`` の絵は、やり直しのきっかけにも、やり直しとの比較にも使わない
     error = analysis.get("error") or (analysis.get("measurements") or {}).get("error")
+    found["unverified"] = bool(error)
     if error:
         found["missing"].append(f"未確認: 検査の一部ができなかったため、尾の本数・番号・体数を確かめていない。"
                                 f"画像で数えて確かめる（{error}）")

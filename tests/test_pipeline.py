@@ -288,6 +288,21 @@ def test_mixed_editor_falls_back_to_gemini_when_gpt_image_fails():
     assert "Gemini で直します" in out.getvalue()
 
 
+def test_redo_that_could_not_be_counted_is_not_chosen_over_the_first_final():
+    # 2026-11-25 の 57 の真球（手足なし）で、やり直しの清書は Vision が数えるのを断ったぶん指摘が少なく見え、選ばれた
+    generator, vision = _FakeGenerator(), _fake_vision([_OK, _OK, _OK])
+    vision.measurements = vision.measurements + [{"tail_tips": [{}], "figure_count": 1}, ProviderError("refused")]
+    with tempfile.TemporaryDirectory() as tmp:
+        code, out, _ = _run(["--badge", "57", "--mode", "4", "--out", tmp, "--skip-canva"], generate=generator,
+                            vision=vision)
+        (run_dir,) = Path(tmp).iterdir()
+        meta = json.loads((run_dir / "run_meta.json").read_text(encoding="utf-8"))
+    (retry,) = meta["stages"]["stage5"]["retries"]
+    assert code == 0 and len(generator.calls) == 3
+    assert retry["to"] == "mode04_NumberTales-57_01_retry_01.png" and retry["kept"] == "mode04_NumberTales-57_01.png"
+    assert meta["results"] == [{"file": "stage5_final/mode04_NumberTales-57_01.png", "status": "ok"}]
+
+
 def test_single_final_is_inspected_and_findings_are_recorded_without_redrawing():
     # 2026-11-21 の 58 のカードで、清書した完成画像に番号が 2 か所、靴が 4 つ描かれ、どこにも記録されなかった
     generator, vision = _FakeGenerator(), _fake_vision([_OK, _OK, _OK])
