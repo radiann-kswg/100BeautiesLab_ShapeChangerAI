@@ -74,7 +74,9 @@ if _oauth_provider:
 
 Limb = Literal["keep", "fold", "hide"]
 Appendages = Literal["keep", "integrate"]
-Provider = Literal["gemini", "openai"]
+Provider = Literal["gemini", "openai", "mixed"]
+_PROVIDER = ("画像モデル。gemini（既定）/ openai / mixed（ラフと清書は Gemini、Stage 4 の部分修正と加筆の起点の編集は "
+             "GPT Image。GPT Image が失敗したら Gemini で直す）")
 ImageRole = Literal["base", "markup", "composition", "reference", "object"]
 Provenance = Literal["own_generated", "own_work", "own_photo", "cc0", "public_domain"]
 _DRY_RUN = "true にすると生成せず、プロンプトと役割の付いた画像の一覧を返す（画像の生成は呼ばない）。生成の前に必ず確かめる"
@@ -142,7 +144,7 @@ class _Common(_Base):
     count: int = Field(1, ge=1, le=4, description="完成画像の枚数")
     rough_count: Optional[int] = Field(None, ge=1, le=5, description="ラフの枚数（既定は単体 3、合同は 1 体あたり 2）")
     skip_canva: bool = Field(False, description="Canva 仕上げを省く")
-    provider: Provider = "gemini"
+    provider: Provider = Field("gemini", description=_PROVIDER)
     work: Optional[str] = Field(None, description="作品キー（例: NumberTales, SinisterChangingGirls）")
 
 
@@ -237,7 +239,7 @@ class GenerateJointInput(_Common):
 class GenerateFromNaturalInput(_Base):
     request: str = Field(..., min_length=2, max_length=600, description="例: 85(ハッコ)が箱化している様子")
     work: Optional[str] = None
-    provider: Provider = "gemini"
+    provider: Provider = Field("gemini", description=_PROVIDER)
     skip_canva: bool = False
     dry_run: bool = Field(False, description="true にすると画像を生成せず、依頼文の読み取り結果とプロンプトを返す"
                                              "（依頼文の読み取りには OpenAI の API を使う）")

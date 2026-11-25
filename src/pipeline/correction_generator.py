@@ -437,11 +437,13 @@ def correct_roughs(
     aspect: str,
     generator: Generator,
     vision: Vision,
+    editor: Generator | None = None,
 ) -> dict[str, Any]:
     """``{"passed", "corrected", "all", "log"}`` を返す。``all`` は問題の少なかった順。
 
     ``references`` は Stage 3 でラフに添付した参照。作り直しには同じものを、ラフを起点にした修正には
     Stage 4 へ渡す役割の参照（公式画像、赤入れ、物品化の変形先の参考）だけを添付する。
+    作り直しは ``generator``、ラフを起点にした修正は ``editor``（既定は ``generator``）で行う。
     """
     stage_dir.mkdir(parents=True, exist_ok=True)
     official = [ref for ref in references if ref.get("official")]
@@ -483,10 +485,11 @@ def correct_roughs(
                         "次の点だけを最小限の変更で直してください。\n" + "\n".join(notes)
                         + "\n\n以下は元の作画指定です。\n\n" + compose(refs))
             try:
-                made = generator(text, references=refs, out_dir=stage_dir, stem=stem, aspect=aspect, count=1)
+                draw = generator if severe else (editor or generator)
+                made = draw(text, references=refs, out_dir=stage_dir, stem=stem, aspect=aspect, count=1)
                 result_path = made.files[0]
                 corrected.append(result_path)
-                entry.update(action=action, output=result_path.name)
+                entry.update(action=action, output=result_path.name, model=made.model)
             except ProviderError as err:
                 entry.update(action="kept_after_failed_fix", error=str(err))
                 print(f"[WARN] Stage 4: ラフ {index} の修正に失敗したため、元のラフを使います: {err}")

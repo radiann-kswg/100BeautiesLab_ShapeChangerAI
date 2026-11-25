@@ -257,6 +257,34 @@ def test_five_stages_inspect_fix_and_finalize():
     assert any("Canva" in note for note in meta["stages"]["stage5"]["notes"])   # 連携が無ければ省いたと記録する
 
 
+def test_mixed_provider_fixes_roughs_with_the_editor_and_draws_the_rest_with_the_main_model():
+    draw, fix = _FakeGenerator(), _FakeGenerator()
+    original = shape_pipeline._provider
+    shape_pipeline._provider = lambda name: (draw, fix, f"label-{name}")
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, _ = _run(["--badge", "57", "--mode", "4", "--provider", "mixed", "--skip-canva", "--out", tmp],
+                                vision=_fake_vision([_LIGHT, _OK, _SEVERE]))
+            (run_dir,) = Path(tmp).iterdir()
+            meta = json.loads((run_dir / "run_meta.json").read_text(encoding="utf-8"))
+    finally:
+        shape_pipeline._provider = original
+    assert code == 0, out
+    assert run_dir.name.split("_")[2] == "mixed" and meta["service"] == "mixed"
+    # 部分修正だけが editor。ラフ・作り直し・清書は描く側のモデル
+    assert [call["stem"] for call in fix.calls] == ["rough_01_corrected"]
+    assert [call["stem"] for call in draw.calls] == ["rough", "rough_03_regen", "mode04_NumberTales-57"]
+
+
+def test_mixed_editor_falls_back_to_gemini_when_gpt_image_fails():
+    failing, backup = _FakeGenerator(fail_on="直して"), _FakeGenerator()
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as out:
+        result = shape_pipeline._with_fallback(failing, backup)(
+            "直してください", references=[], out_dir=tmp, stem="fix", aspect="1:1", count=1)
+    assert len(failing.calls) == 1 and len(backup.calls) == 1 and len(result.files) == 1
+    assert "Gemini で直します" in out.getvalue()
+
+
 def test_single_final_is_inspected_and_findings_are_recorded_without_redrawing():
     # 2026-11-21 の 58 のカードで、清書した完成画像に番号が 2 か所、靴が 4 つ描かれ、どこにも記録されなかった
     generator, vision = _FakeGenerator(), _fake_vision([_OK, _OK, _OK])
