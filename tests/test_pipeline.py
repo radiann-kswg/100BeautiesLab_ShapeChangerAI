@@ -320,6 +320,21 @@ def test_incomplete_counts_are_treated_as_not_counted():
         assert issues[0].startswith("未確認:") and "項目が欠けている" in issues[0], broken
 
 
+def test_incomplete_inspection_answers_are_treated_as_not_inspected():
+    # 検査の答えの欠けた項目を空の指摘として読むと、検査していない完成画像が ok になった（PR #21 のレビュー）
+    for broken in ({}, {"shape_issues": None, "violations": [], "missing": [], "composition_issues": []}):
+        vision = _fake_vision([_OK, _OK, _OK])
+        vision.final = broken
+        with tempfile.TemporaryDirectory() as tmp:
+            code, _, _ = _run(["--badge", "57", "--mode", "4", "--out", tmp, "--skip-canva"],
+                              generate=_FakeGenerator(), vision=vision)
+            (run_dir,) = Path(tmp).iterdir()
+            meta = json.loads((run_dir / "run_meta.json").read_text(encoding="utf-8"))
+        (found,) = meta["stages"]["stage5"]["inspection"].values()
+        assert code == 0 and meta["status"] == "ok_with_issues" and found["skipped"] is True, broken
+        assert "項目が欠けている" in found["error"], broken
+
+
 def test_single_final_is_inspected_and_findings_are_recorded_without_redrawing():
     # 2026-11-21 の 58 のカードで、清書した完成画像に番号が 2 か所、靴が 4 つ描かれ、どこにも記録されなかった
     generator, vision = _FakeGenerator(), _fake_vision([_OK, _OK, _OK])

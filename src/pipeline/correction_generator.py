@@ -285,12 +285,12 @@ def inspect_joint_mixing(image: Path, characters: list[dict[str, Any]], vision: 
         (f"配色の基準: {character['name_ja']}（検査を通ったラフ）", path) for character, path in zip(characters, basis)]
     try:
         raw = vision(prompt, images)
+        if not isinstance(raw.get("mixed"), list):
+            raise ProviderError("取り違えの検査の答えに mixed（配列）がありません")
     except ProviderError as err:
         print(f"[WARN] Stage 5: {image.name} の取り違えの検査に失敗しました: {err}")
         return {"mixed": [], "skipped": True, "error": str(err)}
-    found = raw.get("mixed")
-    return {"mixed": [str(item) for item in found if item] if isinstance(found, list) else [],
-            "skipped": False}
+    return {"mixed": [str(item) for item in raw["mixed"] if item], "skipped": False}
 
 
 _MEASURE_PROMPT = (
@@ -376,6 +376,10 @@ def inspect_rough(image: Path, prompt: str, official: list[dict[str, Any]], visi
         images.append(("赤入れ（加筆の起点への指示書き。公式画像ではない）", markup["path"]))
     try:
         raw = vision(prompt, images)
+        # 項目の欠けた答えを空の指摘として読むと、検査していない絵が「指摘なし」になる（PR #21 のレビュー）
+        missing_keys = [key for key in _ISSUE_KEYS if not isinstance(raw.get(key), list)]
+        if missing_keys:
+            raise ProviderError(f"検査の答えに項目が欠けているか型が違います: {', '.join(missing_keys)}")
     except ProviderError as err:
         return {key: [] for key in _ISSUE_KEYS} | {"overall_ok": True, "skipped": True, "error": str(err)}
     result: dict[str, Any] = {
