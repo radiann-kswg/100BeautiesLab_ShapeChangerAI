@@ -274,7 +274,7 @@ def test_quick_iteration_is_one_edit_that_reuses_the_earlier_observation():
 
 def test_joint_run_uses_input_images_only_for_the_final_picture():
     painter, vision = _Painter(), _fake_vision([_OK, _OK])
-    vision.measurements = [{"tail_tips": [{}] * 8, "figure_count": 1}, {"tail_tips": [{}] * 7, "figure_count": 1}]
+    vision.measurements = [{"tail_tips": [{}] * 8, "figure_count": 1, "numbers": []}, {"tail_tips": [{}] * 7, "figure_count": 1, "numbers": []}]
     with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp) / "in").mkdir()
         for name in ("base.png", "red.png"):

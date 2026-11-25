@@ -315,9 +315,14 @@ _RETRY_PREFIXES = {
 
 
 def _measure(image: Path, vision: Vision) -> dict[str, Any]:
-    """設定を知らせずに数えさせる。失敗したら ``error`` だけを返す（照合しない）。"""
+    """設定を知らせずに数えさせる。失敗したか、答えの項目が欠けていたら ``error`` だけを返す（照合しない）。"""
     try:
-        return vision(_MEASURE_PROMPT, [("数える対象の画像", image)])
+        measured = vision(_MEASURE_PROMPT, [("数える対象の画像", image)])
+        figures = measured.get("figure_count")
+        if not (isinstance(measured.get("tail_tips"), list) and isinstance(measured.get("numbers"), list)
+                and isinstance(figures, int) and not isinstance(figures, bool)):
+            raise ProviderError(f"数えた結果の項目が欠けているか型が違います: {json.dumps(measured, ensure_ascii=False)[:200]}")
+        return measured
     except ProviderError as err:
         print(f"[WARN] {image.name} の本数を数えられませんでした: {err}")
         return {"error": str(err)}

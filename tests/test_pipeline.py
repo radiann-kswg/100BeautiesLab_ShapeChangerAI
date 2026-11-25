@@ -195,7 +195,7 @@ def _fake_vision(inspections, observation=None):
                 raise observation
             return observation or {"observations": ["尾は 7 本に見える"], "unknowns": ["背面の模様"], "conflicts": []}
         if "見えているとおりに数えて" in text:      # 設定を知らせない計数。判定の直後に、同じラフについて呼ばれる
-            measured = vision.measurements.pop(0) if vision.measurements else {}
+            measured = vision.measurements.pop(0) if vision.measurements else dict(_COUNTED)
             if isinstance(measured, Exception):
                 raise measured
             return measured
@@ -210,13 +210,14 @@ def _fake_vision(inspections, observation=None):
         return outcome
 
     vision.seen = seen
-    vision.measurements = [{"tail_tips": [{}] * 7, "figure_count": 1}] * len(queue)
+    vision.measurements = [{"tail_tips": [{}] * 7, "figure_count": 1, "numbers": []}] * len(queue)
     vision.mixing = {"mixed": []}
     vision.final = {"shape_issues": [], "violations": [], "missing": [], "composition_issues": []}
     return vision
 
 
 _OK = {"shape_issues": [], "violations": [], "missing": [], "composition_issues": [], "overall_ok": True}
+_COUNTED = {"tail_tips": [{}] * 7, "figure_count": 1, "numbers": []}   # 57 の設定どおりに数えた答え
 _LIGHT = {**_OK, "missing": ["尾: 設定は 7 本だが 5 本しか見えない"], "composition_issues": ["左端が見切れている"]}
 _SEVERE = {**_OK, "shape_issues": ["輪郭が球でなく人型のまま"], "violations": ["蛇足: 羽", "文字: ラベル"]}
 
@@ -291,7 +292,7 @@ def test_mixed_editor_falls_back_to_gemini_when_gpt_image_fails():
 def test_redo_that_could_not_be_counted_is_not_chosen_over_the_first_final():
     # 2026-11-25 の 57 の真球（手足なし）で、やり直しの清書は Vision が数えるのを断ったぶん指摘が少なく見え、選ばれた
     generator, vision = _FakeGenerator(), _fake_vision([_OK, _OK, _OK])
-    vision.measurements = vision.measurements + [{"tail_tips": [{}], "figure_count": 1}, ProviderError("refused")]
+    vision.measurements = vision.measurements + [{"tail_tips": [{}], "figure_count": 1, "numbers": []}, ProviderError("refused")]
     with tempfile.TemporaryDirectory() as tmp:
         code, out, _ = _run(["--badge", "57", "--mode", "4", "--out", tmp, "--skip-canva"], generate=generator,
                             vision=vision)
@@ -301,6 +302,22 @@ def test_redo_that_could_not_be_counted_is_not_chosen_over_the_first_final():
     assert code == 0 and len(generator.calls) == 3
     assert retry["to"] == "mode04_NumberTales-57_01_retry_01.png" and retry["kept"] == "mode04_NumberTales-57_01.png"
     assert meta["results"] == [{"file": "stage5_final/mode04_NumberTales-57_01.png", "status": "ok"}]
+
+
+def test_incomplete_counts_are_treated_as_not_counted():
+    # 数えた答えに項目が欠けていたり null だったりすると、尾の照合が黙って省かれ ok になっていた（PR #21 のレビュー）
+    for broken in ({}, {"tail_tips": None, "figure_count": 1, "numbers": []},
+                   {"tail_tips": [{}] * 7, "figure_count": True, "numbers": []}):
+        vision = _fake_vision([_OK, _OK, _OK])
+        vision.measurements = vision.measurements + [broken]
+        with tempfile.TemporaryDirectory() as tmp:
+            code, _, _ = _run(["--badge", "57", "--mode", "4", "--out", tmp, "--skip-canva"],
+                              generate=_FakeGenerator(), vision=vision)
+            (run_dir,) = Path(tmp).iterdir()
+            meta = json.loads((run_dir / "run_meta.json").read_text(encoding="utf-8"))
+        (issues,) = meta["issues"].values()
+        assert code == 0 and meta["status"] == "ok_with_issues", broken
+        assert issues[0].startswith("未確認:") and "項目が欠けている" in issues[0], broken
 
 
 def test_single_final_is_inspected_and_findings_are_recorded_without_redrawing():
@@ -428,8 +445,8 @@ def test_requested_scene_objects_are_not_reported_as_additions():
 def test_counted_measurements_are_checked_against_the_settings_in_code():
     # 判定が「問題なし」でも、設定を知らせずに数えた本数が設定と違えば指摘になる
     vision = _fake_vision([_OK, _OK, _OK])
-    vision.measurements = [{"tail_tips": [{}] * 5, "figure_count": 1}, {"tail_tips": [{}] * 7, "figure_count": 2},
-                           {"tail_tips": [{}] * 7, "figure_count": 1}]
+    vision.measurements = [{"tail_tips": [{}] * 5, "figure_count": 1, "numbers": []}, {"tail_tips": [{}] * 7, "figure_count": 2, "numbers": []},
+                           {"tail_tips": [{}] * 7, "figure_count": 1, "numbers": []}]
     with tempfile.TemporaryDirectory() as tmp:
         _run(["--badge", "57", "--mode", "4", "--out", tmp, "--skip-canva"], generate=_FakeGenerator(), vision=vision)
         (run_dir,) = Path(tmp).iterdir()
@@ -482,7 +499,7 @@ def test_failed_inspection_and_failed_synthesis_are_recorded_not_hidden():
 
 def test_joint_run_inspects_each_character_then_draws_them_together():
     generator, vision = _FakeGenerator(), _fake_vision([_OK, _OK, _OK, _OK])
-    vision.measurements = [{"tail_tips": [{}] * 8, "figure_count": 1}] * 2 + [{"tail_tips": [{}] * 7, "figure_count": 1}] * 2
+    vision.measurements = [{"tail_tips": [{}] * 8, "figure_count": 1, "numbers": []}] * 2 + [{"tail_tips": [{}] * 7, "figure_count": 1, "numbers": []}] * 2
     vision.mixing = {"mixed": ["73(ナトミ) に 85(ハッコ) の番号"]}
     with tempfile.TemporaryDirectory() as tmp:
         code, out, _ = _run(["--joint", "85:0,73:3", "--scene", "公園の芝生", "--out", tmp, "--skip-canva"],
@@ -594,7 +611,7 @@ def test_joint_synthesis_failure_is_returned_without_using_individual_roughs():
 
 def test_joint_run_fails_without_finals_when_the_synthesis_fails():
     generator, vision = _FakeGenerator(fail_on="[清書の依頼]"), _fake_vision([_OK, _OK, _OK, _OK])
-    vision.measurements = [{"tail_tips": [{}] * 8, "figure_count": 1}] * 2 + [{"tail_tips": [{}] * 7, "figure_count": 1}] * 2
+    vision.measurements = [{"tail_tips": [{}] * 8, "figure_count": 1, "numbers": []}] * 2 + [{"tail_tips": [{}] * 7, "figure_count": 1, "numbers": []}] * 2
     with tempfile.TemporaryDirectory() as tmp:
         code, _, _ = _run(["--joint", "85:0,73:3", "--out", tmp, "--skip-canva"], generate=generator, vision=vision)
         (run_dir,) = Path(tmp).iterdir()

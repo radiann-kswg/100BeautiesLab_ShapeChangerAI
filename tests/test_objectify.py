@@ -118,7 +118,7 @@ def test_target_image_role_and_public_domain_sources_are_only_for_objects():
 
 def test_object_run_passes_the_target_image_to_every_stage_and_records_its_source():
     generator, vision = _FakeGenerator(), _fake_vision([_OK, _OK])
-    vision.measurements = [{"tail_tips": [{}] * 7, "figure_count": 0}] * 2       # 顔の無い物は 0 体と数えられる
+    vision.measurements = [{"tail_tips": [{}] * 7, "figure_count": 0, "numbers": []}] * 2       # 顔の無い物は 0 体と数えられる
     with tempfile.TemporaryDirectory() as tmp:
         source = Path(tmp) / "in"
         source.mkdir()
