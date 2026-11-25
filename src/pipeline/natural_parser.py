@@ -9,7 +9,10 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
+import json
+
 from ..shape.modes import APPENDAGE_CHOICES, LIMB_CHOICES, load_mode_descriptions
+from ..shape.objects import MAX_DETAIL, MAX_NAME, PARTS
 from ..utils import dataset
 from .prompt_builder import LAYOUTS
 
@@ -46,6 +49,12 @@ def _instruction(text: str) -> str:
         "[抜き出し方]\n"
         "- subjects: 登場するキャラクターごとに 1 件。character は番号やバッジ（例: 85, 2B）があればそれ、"
         "無ければ書かれている名前。mode は形状番号。形状が 1 つしか書かれていなければ全員に同じ番号を入れる。\n"
+        "- subjects[].object: 形状ではなく、家具・道具・乗り物などの物になる依頼（物品化。例: ソファになる、ベッド化）なら、"
+        "その物の名前を入れ、mode は null にする。上の形状の表に当てはまる言葉なら object は null。\n"
+        "- subjects[].parts: 物品化で、体の部位が物のどの部分になるかが書かれていれば（例: 肘掛けが腕、背もたれが胴）、"
+        f"部位を次のキーで入れる: {', '.join(f'{key}={label}' for key, label in PARTS.items())}。無ければ {{}}。\n"
+        "- subjects[].expression: 表情や表情の付け方の指定（例: 困り眉でおちょくりながら甘やかす）。無ければ空文字。\n"
+        "- subjects[].tail_layout: 尾をどこから何本出すかの指定（例: 背もたれの左右から 3 本ずつ）。無ければ空文字。\n"
         "- layout: 変化の過程・途中経過・ビフォーアフターを求めていれば sequence、"
         "五面図・設定画・複数方向からの図を求めていれば five-view、それ以外は single。\n"
         "- composition: 変形した姿が場面の物に混ざる・埋もれる・紛れる・挟まる・浮かぶ・載るなど、場面に溶け込む絵を"
@@ -55,7 +64,8 @@ def _instruction(text: str) -> str:
         "- scene: 場所や背景の指定。無ければ空文字。\n"
         "- extra: 上のどれにも入らない作画の指定。無ければ空文字。\n"
         "次の JSON だけを返してください:\n"
-        '{"subjects": [{"character": "85", "mode": 0}], "layout": "single", "arms": null, "legs": null, '
+        '{"subjects": [{"character": "85", "mode": 0, "object": null, "parts": {}, "expression": "", '
+        '"tail_layout": ""}], "layout": "single", "arms": null, "legs": null, '
         '"appendages": null, "composition": "showcase", "scene": "", "extra": ""}'
     )
 
@@ -66,29 +76,43 @@ def parse_request(text: str, ask: Ask | None = None, work_key: str | None = None
         from ..openai.vision import ask_json as ask
     raw = ask(_instruction(text), [])
     modes = load_mode_descriptions()
-    subjects: list[tuple[dict[str, Any], int]] = []
+    subjects: list[tuple[dict[str, Any], dict[str, Any]]] = []      # (レコード, 合同の --subjects と同じ形の指定)
     for item in raw.get("subjects") or []:
         token, mode = str(item.get("character") or "").strip(), item.get("mode")
-        if not token or not isinstance(mode, int) or mode not in modes:
+        name = " ".join(str(item.get("object") or "").split())[:MAX_NAME]
+        if not token or not (name or (isinstance(mode, int) and mode in modes)):
             raise ValueError(f"依頼文からキャラクターと形状を読み取れませんでした: {item}")
-        subjects.append((dataset.find_any(token, work_key), mode))
+        entry: dict[str, Any] = {"object": name} if name else {"mode": mode}
+        parts = item.get("parts") if isinstance(item.get("parts"), dict) else {}
+        parts = {key: " ".join(str(value).split()) for key, value in parts.items() if key in PARTS and value}
+        if parts and name:                       # 部位の割り当ては物品化だけ
+            entry["parts"] = parts
+        for key in ("expression", "tail_layout"):
+            if isinstance(item.get(key), str) and item[key].strip():
+                entry[key] = " ".join(item[key].split())[:MAX_DETAIL]
+        subjects.append((dataset.find_any(token, work_key), entry))
     if not subjects:
         raise ValueError("依頼文からキャラクターを読み取れませんでした。番号か名前を含めてください。")
 
     def badge(record: dict[str, Any]) -> str:
         return dataset.full_badge(record)
 
-    first, first_mode = subjects[0]
+    first, entry = subjects[0]
     if len(subjects) == 1:
-        argv = ["--badge", badge(first), "--work", first["work_key"], "--mode", str(first_mode)]
+        argv = ["--badge", badge(first), "--work", first["work_key"]]
+        argv += [f"--object={entry['object']}"] if "object" in entry else ["--mode", str(entry["mode"])]
+        argv += [f"--part={key}={value}" for key, value in entry.get("parts", {}).items()]
+        argv += [f"--{key.replace('_', '-')}={entry[key]}" for key in ("expression", "tail_layout") if key in entry]
     else:
-        # 合同生成の --joint は作品をまたげないため、作品キーを揃えられるものだけ受け付ける
+        # 合同生成は作品をまたげないため、作品キーを揃えられるものだけ受け付ける
         works = {record["work_key"] for record, _ in subjects}
         if len(works) > 1:
-            raise ValueError("別の作品のキャラクターを 1 枚に描く依頼は、--joint では指定できません。")
-        argv = ["--joint", ",".join(f"{badge(record)}:{mode}" for record, mode in subjects),
-                "--work", first["work_key"]]
+            raise ValueError("別の作品のキャラクターを 1 枚に描く依頼は、合同では指定できません。")
+        items = [{"id": badge(record), **item} for record, item in subjects]
+        argv = [f"--subjects={json.dumps(items, ensure_ascii=False)}", "--work", first["work_key"]]
     layout = raw.get("layout") if raw.get("layout") in LAYOUTS else "single"
+    if any("object" in item for _, item in subjects):
+        layout = "single"                        # 物品化は 1 枚絵だけ
     if len(subjects) == 1 and layout != "single":
         argv += ["--layout", layout]
     for key, choices in (("arms", LIMB_CHOICES), ("legs", LIMB_CHOICES), ("appendages", APPENDAGE_CHOICES)):
@@ -97,8 +121,8 @@ def parse_request(text: str, ask: Ask | None = None, work_key: str | None = None
     for key in ("scene", "extra"):
         if isinstance(raw.get(key), str) and raw[key].strip():
             argv.append(f"--{key}={raw[key].strip()}")      # 値が -- で始まっても別の引数として読まれない
-    # 場面に溶け込む構図は、1 体・1 枚絵で、場面が書かれているときだけ
-    composition = ("scene" if raw.get("composition") == "scene" and len(subjects) == 1 and layout == "single"
+    # 場面に溶け込む構図は、1 枚絵で、場面が書かれているときだけ（合同も使える）
+    composition = ("scene" if raw.get("composition") == "scene" and layout == "single"
                    and isinstance(raw.get("scene"), str) and raw["scene"].strip() else "showcase")
     if composition == "scene":
         argv.append("--composition=scene")
@@ -106,7 +130,10 @@ def parse_request(text: str, ask: Ask | None = None, work_key: str | None = None
         "argv": argv,
         "interpretation": {
             "subjects": [{"character": dataset.display_name(record), "badge": badge(record),
-                          "mode": mode, "shape": modes[mode]["name_ja"]} for record, mode in subjects],
+                          "mode": item.get("mode"),
+                          "shape": f"物品化「{item['object']}」" if "object" in item else modes[item["mode"]]["name_ja"],
+                          **{key: item[key] for key in ("parts", "expression", "tail_layout") if key in item}}
+                         for record, item in subjects],
             "layout": layout if len(subjects) == 1 else "single",
             "composition": composition,
             "note": "言葉から形状を読み替えました。違う形状にしたい場合は形状番号を指定してください。",
