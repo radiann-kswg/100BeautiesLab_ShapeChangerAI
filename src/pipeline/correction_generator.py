@@ -105,6 +105,21 @@ def _requested_lines(spec: dict[str, Any]) -> str:
             "- ここに書かれた物・背景・小物（周りにある同じ種類の物を含む）は依頼どおりなので、蛇足として violations に入れない。")
 
 
+def _detail_lines(spec: dict[str, Any]) -> str:
+    """依頼者が指定した部位の割り当て・尾の配置・表情。検査が指定どおりの描写を指摘しないように、また照合に使う。"""
+    lines = []
+    if note := objects.assigned_note(spec):
+        lines.append(f"- 部位の割り当て: {note}。割り当てた部位は、物のその部分として描かれていればよい。"
+                     "割り当てた部分とは別に、人の腕・脚・手・靴・顔などの同じ部位が描かれていれば、composition_issues に"
+                     "「部位: 〜」として入れる（左右の対は、物の部分の左右 1 つずつで数える）。")
+    if spec.get("tail_layout"):
+        lines.append(f"- 尾の配置の指定: {spec['tail_layout']}。尾の付き方がこの配置と違えば、missing に「尾: 配置が〜」として入れる。")
+    if spec.get("expression"):
+        lines.append(f"- 表情の指定: {spec['expression']}。穏やかでない表情でも、この指定どおりなら問題にしない。"
+                     "指定と違う表情なら、violations に「表情: 〜」として入れる。")
+    return "[依頼者の指定]\n" + "\n".join(lines) if lines else ""
+
+
 def _object_inspection_prompt(character: dict[str, Any], spec: dict[str, Any], design: dict[str, Any],
                               has_official: bool, has_markup: bool, has_object_image: bool) -> str:
     """物品化のラフの検査。寸法は無いので、物として読めるかと、表面へ移した手がかりを見る。"""
@@ -135,6 +150,7 @@ def _object_inspection_prompt(character: dict[str, Any], spec: dict[str, Any], d
         "[キャラクターの識別特徴（物の表面へ移す手がかり）]\n" + "\n".join(_identity_lines(character)),
         _cue_lines(spec),
         _requested_lines(spec),
+        _detail_lines(spec),
         "\n".join(state_lines(character) + ["- この指定で変えた体型と衣装は、公式画像と違っていても violations や missing に入れない。"]
                   if state_lines(character) else []),
         observation_block(design),
@@ -206,6 +222,7 @@ def _inspection_prompt(character: dict[str, Any], spec: dict[str, Any], layout: 
         "[キャラクターの識別特徴]\n" + "\n".join(identity),
         _cue_lines(spec),
         _requested_lines(spec),
+        _detail_lines(spec),
         "\n".join(state_lines(character) + ["- この指定で変えた体型と衣装は、公式画像と違っていても violations や missing に入れない。"]
                   if state_lines(character) else []),
         observation_block(design),
@@ -235,11 +252,16 @@ def _inspection_prompt(character: dict[str, Any], spec: dict[str, Any], layout: 
     return "\n\n".join(part for part in parts if part)
 
 
-def inspect_joint_mixing(image: Path, characters: list[dict[str, Any]], vision: Vision) -> dict[str, Any]:
+def inspect_joint_mixing(image: Path, characters: list[dict[str, Any]], vision: Vision,
+                         basis: list[Path] | None = None) -> dict[str, Any]:
     """合同の完成画像で、体数が合っているか、識別記号が持ち主以外のキャラクターに描かれていないかを見る。
 
+    ``basis`` は各キャラクターの検査を通ったラフ（``characters`` と同じ順）。渡すと、それを配色の基準にして、
+    ほかのキャラクターの色が混ざっていないかも見る（2026-11-25 の寝室で、63 の背もたれの髪色が 26 のピンクに
+    寄ったが、識別記号だけの検査では拾えなかった。GeneratorsAI の合同の検査と同じ観点）。
     見つけた取り違えと検査状態を返す。直しはしない（記録して、依頼者に見せる）。
     """
+    basis = basis or []
     listed = "\n".join(
         f"- {character['name_ja']}: " + (" / ".join(character["appearance_details"]) or "（文字の設定資料なし）")
         for character in characters
@@ -252,10 +274,17 @@ def inspect_joint_mixing(image: Path, characters: list[dict[str, Any]], vision: 
         "mixed に「<描かれている側の名前> に <持ち主の名前> の <記号>」の形で入れる。\n"
         f"- 描かれているキャラクターが {len(characters)} 体でなければ、mixed に「体数: <何体いるか>。{len(characters)} 体を描く」と入れる。\n"
         "- 設定のうえで両方が持つ特徴（同じ種族の耳、同じ色の髪など）は入れない。形状変化による輪郭の違いも入れない。\n"
-        '次の JSON だけを返してください（日本語の短い文。問題が無ければ空配列）: {"mixed": []}'
+        + ("- 2 枚目以降は、各キャラクターの検査を通ったラフ（配色の基準）。1 枚目の検査対象で、あるキャラクターの"
+           "髪・肌・瞳・耳・尾・衣装の色が、そのキャラクター自身のラフとは別の色相になっていて、ほかのキャラクターの色に"
+           "寄っていれば（例: 橙の髪がピンク）、mixed に「配色: <名前> の <部位> が <検査対象での色>（基準は <色>）」と入れる。\n"
+           "- 配色の指摘に入れないもの: 明るさや彩度だけの差、陰影・照明・場面の光の差、素材感の違い、形や構図の違い、"
+           "隠れて見えない部位。\n" if basis else "")
+        + '次の JSON だけを返してください（日本語の短い文。問題が無ければ空配列）: {"mixed": []}'
     )
+    images = [("検査対象の完成画像", image)] + [
+        (f"配色の基準: {character['name_ja']}（検査を通ったラフ）", path) for character, path in zip(characters, basis)]
     try:
-        raw = vision(prompt, [("検査対象の完成画像", image)])
+        raw = vision(prompt, images)
     except ProviderError as err:
         print(f"[WARN] Stage 5: {image.name} の取り違えの検査に失敗しました: {err}")
         return {"mixed": [], "skipped": True, "error": str(err)}
@@ -267,10 +296,22 @@ def inspect_joint_mixing(image: Path, characters: list[dict[str, Any]], vision: 
 _MEASURE_PROMPT = (
     "この画像に描かれているものを、見えているとおりに数えて答えてください。"
     "推測や、キャラクターの設定についての知識は使わないでください。\n"
-    "- tail_tips_visible: 動物の尾の先端を 1 本ずつ数えた本数。先端が画像に見えているものだけを数える（無ければ 0）\n"
+    "- tail_tips: 動物の尾の先端を 1 本ずつ、画像の中の位置（例: 左上、背もたれの右端）と一緒に挙げる。先端が見えているもの"
+    "だけ。尾は、根元から先端へ細くなる毛の束。髪の房・リボン・衣装の飾り・物の房飾りは尾に入れない。無ければ空配列\n"
     "- figure_count: 描かれているキャラクターの体数\n"
-    '次の JSON だけを返してください: {"tail_tips_visible": 0, "figure_count": 1}'
+    "- numbers: 絵の中に描かれた数字（番号）を 1 つずつ、書かれている文字・位置・大きさと一緒に挙げる。"
+    "同じ数字が 2 か所にあれば 2 件挙げる。無ければ空配列\n"
+    '次の JSON だけを返してください: {"tail_tips": [{"position": ""}], "figure_count": 1, '
+    '"numbers": [{"text": "", "position": "", "size": ""}]}'
 )
+
+#: 清書をやり直すきっかけにする指摘（形状の指摘はすべて）。2026-11-24 の 63 のソファで、赤入れの指摘が出ても
+#: 清書をやり直さず、消したブーツと大きな番号が完成画像に残った。
+_RETRY_PREFIXES = {
+    "composition_issues": ("赤入れ未反映", "赤入れの印"),
+    "missing": ("尾", "番号", "重複"),
+    "violations": ("番号", "重複"),
+}
 
 
 def _measure(image: Path, vision: Vision) -> dict[str, Any]:
@@ -292,14 +333,28 @@ def _measured_issues(measured: dict[str, Any], character: dict[str, Any], result
     """
     is_object = bool(spec) and objects.is_object(spec)
     scene = bool(spec) and cue_rules.is_scene(spec)
-    tails, expected = measured.get("tail_tips_visible"), character.get("tail_count")
+    tips, expected = measured.get("tail_tips"), character.get("tail_count")
     if is_object and spec["appendages"] != "keep":
+        expected = None
+    if spec and (spec.get("parts") or {}).get("tail"):        # 尾が物の部分になる指定では、尾を数えない
         expected = None
     if scene and not cue_rules.has(spec, "tail"):
         expected = None
-    if isinstance(tails, int) and expected and tails != expected:
+    if isinstance(tips, list) and expected and len(tips) != expected:
+        where = "、".join(str(tip.get("position") or "?") for tip in tips if isinstance(tip, dict))
+        layout = f"配置は「{spec['tail_layout']}」のとおりにし、" if spec and spec.get("tail_layout") else ""
         result["missing"].append(
-            f"尾: 先端が見えているのは {tails} 本。設定は {expected} 本なので、{expected} 本すべての先端が見えるように描く")
+            f"尾: 先端が見えているのは {len(tips)} 本（{where or 'なし'}）。設定は {expected} 本なので、{layout}"
+            f"{expected} 本すべての先端が見えるように描く")
+    numbers: dict[str, list[str]] = {}
+    for item in measured.get("numbers") or [] if not scene else []:   # 場面の物（カードなど）の数字は数えない
+        text = "".join(str(item.get("text") or "").split()) if isinstance(item, dict) else ""
+        if any(ch.isdigit() for ch in text):
+            numbers.setdefault(text, []).append(str(item.get("position") or "?"))
+    for text, places in numbers.items():
+        if len(places) > 1:
+            result["violations"].append(
+                f"番号: 「{text}」が {len(places)} か所（{'、'.join(places)}）に描かれている。設定の位置に 1 つだけ描く")
     figures = measured.get("figure_count")
     if isinstance(figures, int) and figures != 1 and not is_object and not scene:
         result["composition_issues"].append(f"体数: {figures} 体描かれている。1 体だけを描く")
@@ -352,6 +407,14 @@ def inspect_final(image: Path, *, character: dict[str, Any], spec: dict[str, Any
 def final_issues(found: dict[str, Any]) -> list[str]:
     """:func:`inspect_final` の指摘を、1 本の並びにする。"""
     return [item for key in _ISSUE_KEYS for item in found[key]]
+
+
+def retry_issues(found: dict[str, Any]) -> list[str]:
+    """清書をやり直すきっかけにする指摘: 形状、赤入れの未反映・印、尾の本数、番号の重複。"""
+    issues = list(found["shape_issues"])
+    for key, prefixes in _RETRY_PREFIXES.items():
+        issues += [item for item in found[key] if item.lstrip().startswith(prefixes)]
+    return issues
 
 
 def _issue_lines(analysis: dict[str, Any]) -> tuple[list[str], list[str]]:

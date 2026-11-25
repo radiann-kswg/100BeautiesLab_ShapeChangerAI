@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 import uuid
 from pathlib import Path
@@ -32,15 +33,35 @@ def _option(name: str, value: Any) -> list[str]:
     return [f"--{name}"] if value is True else [f"--{name}={value}"]
 
 
+def _clean(value: Any) -> Any:
+    """空の値（None・空文字・空の辞書）を落とす。部位の割り当て（parts）の中も同じ。"""
+    if isinstance(value, dict):
+        cleaned = {key: _clean(item) for key, item in value.items()}
+        return {key: item for key, item in cleaned.items() if item not in (None, "", {}, [])}
+    return value
+
+
+def _subjects_argv(subjects: list[dict[str, Any]]) -> list[str]:
+    """合同の指定。id・形状・物・状態だけなら短い ``--joint``、ほかの項目があれば ``--subjects`` の JSON にする。"""
+    items = [_clean(item) for item in subjects]
+    if all(set(item) <= {"id", "mode", "object", "state"} and not re.search(r"[,:]", str(item.get("object", "")))
+           for item in items):
+        states = [" ".join(str(item.get("state") or "").replace(";", "、").split()) for item in items]
+        return (_option("states", ";".join(states) if any(states) else None)
+                + _option("joint", ",".join(f"{item['id']}:{item.get('mode', item.get('object'))}" for item in items)))
+    return _option("subjects", json.dumps(items, ensure_ascii=False))
+
+
 def build_argv(params: dict[str, Any]) -> list[str]:
     """ツール入力（キーは CLI の引数名のアンダースコア表記）を引数リストにする。"""
     argv: list[str] = []
     for key, value in params.items():
-        if key == "subjects":            # [{"id": "85", "mode": 0, "state": "…"}, ...] → --joint=85:0,73:3 --states=…;
-            states = [" ".join(str(item.get("state") or "").replace(";", "、").split()) for item in value]
-            argv += _option("states", ";".join(states) if any(states) else None)
-            value = ",".join(f"{item['id']}:{item['mode']}" for item in value)
-            key = "joint"
+        if key == "subjects":            # [{"id": "85", "mode": 0}, {"id": "26", "object": "ベッド", "parts": {…}}]
+            argv += _subjects_argv(value) if value else []
+            continue
+        if key == "parts":               # {"arms": "肘掛け"} → --part=arms=肘掛け（部位ごとに 1 つ）
+            argv += [f"--part={part}={name}" for part, name in (_clean(value or {})).items()]
+            continue
         elif key == "cues":              # ["face", "number"] → --cues=face,number
             value = ",".join(value) if value else None
         elif key == "composition" and value == "showcase":
@@ -70,11 +91,72 @@ def _without(argv: list[str], flags: tuple[str, ...], options: tuple[str, ...]) 
     return kept
 
 
-def iterate_argv(run_id: str, revisions: list[str], overrides: dict[str, Any]) -> list[str]:
+#: 改稿で上書きできる描き方の指定（何を描くか＝キャラクター・形状・物・layout は変えられない）。
+CHANGEABLE = ("arms", "legs", "appendages", "face", "parts", "tail_layout", "expression", "cues", "cue_note",
+              "extra", "scene", "style", "composition", "state", "costume")
+#: 合同の改稿で、キャラクターごとに上書きできる指定。
+SUBJECT_CHANGEABLE = ("state", "face", "arms", "legs", "appendages", "parts", "expression", "tail_layout")
+
+
+def _empty(value: Any) -> bool:
+    return value in ("", [], {}) or (isinstance(value, dict) and not _clean(value))
+
+
+def apply_changes(previous: list[str], changes: dict[str, Any],
+                  subject_changes: list[dict[str, Any]] | None = None) -> tuple[list[str], dict[str, Any]]:
+    """前回の引数リストの描き方の指定を上書きし、(引数リスト, 「前回 → 今回」の記録) を返す。
+
+    省いた指定（None）は引き継ぐ。渡した指定は前回の値と丸ごと入れ替え、空（""・[]・{}）なら消す。
+    ``subject_changes`` は合同のキャラクターごとの上書き（``index`` は 1 始まり）。
+    """
+    unknown = sorted(set(changes) - set(CHANGEABLE))
+    if unknown:
+        raise ValueError(f"改稿で変えられない指定です: {', '.join(unknown)}（キャラクター・形状・物・layout は新しく生成し直す）")
+    before = shape_pipeline.build_parser().parse_known_args(previous)[0]
+    record: dict[str, Any] = {}
+    argv = list(previous)
+    for key, value in changes.items():
+        if value is None:
+            continue
+        option = "--part" if key == "parts" else "--" + key.replace("_", "-")
+        old = (shape_pipeline.parse_parts(before.part) if key == "parts"
+               else getattr(before, key.replace("-", "_"), None))
+        argv = _without(argv, flags=(), options=(option,))
+        if not _empty(value):
+            argv += build_argv({key: value})
+        record[key] = {"before": old, "after": None if _empty(value) else _clean(value)}
+    if subject_changes:
+        if not (before.joint or before.subjects):
+            raise ValueError("subjects（キャラクターごとの上書き）は、合同の実行を改稿するときだけ使えます。")
+        subjects = shape_pipeline.joint_subjects(before.joint or "", before.states, before.subjects)
+        for change in subject_changes:
+            index = change.get("index")
+            if not isinstance(index, int) or not 1 <= index <= len(subjects):
+                raise ValueError(f"subjects の index は 1〜{len(subjects)} で指定してください: {index}")
+            entry = subjects[index - 1]
+            for key, value in change.items():
+                if key == "index" or value is None:
+                    continue
+                if key not in SUBJECT_CHANGEABLE:
+                    raise ValueError(f"合同の改稿で、キャラクターごとに変えられない指定です: {key}")
+                record[f"subjects[{index}].{key}"] = {"before": entry.get(key),
+                                                      "after": None if _empty(value) else _clean(value)}
+                if _empty(value):
+                    entry.pop(key, None)
+                else:
+                    entry[key] = _clean(value)
+        argv = _without(argv, flags=(), options=("--joint", "--states", "--subjects")) + _subjects_argv(subjects)
+    return argv, record
+
+
+def iterate_argv(run_id: str, revisions: list[str], overrides: dict[str, Any],
+                 changes: dict[str, Any] | None = None,
+                 subject_changes: list[dict[str, Any]] | None = None) -> list[str]:
     """以前の実行と同じ指定に、改稿の起点と変更点を足した引数リストを作る。
 
     起点の実行が手元に無ければ（サーバーが止まって ``outputs/`` が消えたあと）、GCS から戻す。
     前回の入力画像・変更点・単発の指定は引き継がない（前回の起点や赤入れは、前回の絵に対するもの）。
+    ``changes`` / ``subject_changes`` は描き方の指定の上書き（:func:`apply_changes`）。上書きは ``--overrides`` で記録する。
     """
     name = Path(run_id).name
     meta_file = default_output_base() / name / "run_meta.json"
@@ -85,8 +167,10 @@ def iterate_argv(run_id: str, revisions: list[str], overrides: dict[str, Any]) -
     if not previous:
         raise ValueError(f"実行 {run_id} には元の指定が記録されていないため、改稿の起点にできません。")
     previous = _without(previous, flags=("--quick", "--dry-run"),
-                        options=("--images", "--iterate-from", "--revisions", "--retry-of"))
-    return previous + build_argv({"iterate_from": name, "revisions": revisions, **overrides})
+                        options=("--images", "--iterate-from", "--revisions", "--retry-of", "--overrides"))
+    previous, record = apply_changes(previous, changes or {}, subject_changes)
+    return previous + build_argv({"iterate_from": name, "revisions": revisions, **overrides,
+                                  "overrides": json.dumps(record, ensure_ascii=False) if record else None})
 
 
 def dry_run(argv: list[str]) -> dict[str, Any]:

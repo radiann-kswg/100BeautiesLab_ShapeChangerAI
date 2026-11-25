@@ -207,7 +207,7 @@ def _fake_vision(inspections, observation=None):
         return outcome
 
     vision.seen = seen
-    vision.measurements = [{"tail_tips_visible": 7, "figure_count": 1}] * len(queue)
+    vision.measurements = [{"tail_tips": [{}] * 7, "figure_count": 1}] * len(queue)
     vision.mixing = {"mixed": []}
     vision.final = {"shape_issues": [], "violations": [], "missing": [], "composition_issues": []}
     return vision
@@ -267,7 +267,10 @@ def test_single_final_is_inspected_and_findings_are_recorded_without_redrawing()
                             vision=vision)
         (run_dir,) = Path(tmp).iterdir()
         meta = json.loads((run_dir / "run_meta.json").read_text(encoding="utf-8"))
-    assert code == 0 and meta["status"] == "ok"                    # 指摘があっても、完成画像は完成画像のまま
+    # 指摘があっても完成画像は完成画像のまま。状態は ok と分ける（一覧で気付けるように。#14）
+    assert code == 0 and meta["status"] == "ok_with_issues"
+    assert meta["issues"] == {"mode04_NumberTales-57_01.png": ["蛇足: 番号が 2 か所", "靴が 4 つ描かれている"]}
+    assert "完成画像に検査の指摘が残っています" in out
     (name,) = meta["stages"]["stage5"]["inspection"]
     found = meta["stages"]["stage5"]["inspection"][name]
     assert name == "mode04_NumberTales-57_01.png" and found["skipped"] is False
@@ -314,7 +317,7 @@ def test_final_with_a_shape_issue_is_redrawn_once_and_the_better_one_is_kept():
     retry_call = generator.calls[-1]
     assert len(generator.calls) == 3 and retry_call["prompt"].startswith("[清書のやり直し]")
     assert "- 絵の描かれた板: カードに全身の絵が描かれている" in retry_call["prompt"] and "[清書の依頼]" in retry_call["prompt"]
-    assert "形状の指摘があったため清書をやり直しました" in out
+    assert "やり直しの対象の指摘があったため清書をやり直しました" in out
 
     # やり直しても指摘が減らなければ、最初の清書を完成画像のままにする。やり直しは 1 回だけ
     generator, vision = _FakeGenerator(), _fake_vision([_OK, _OK, _OK])
@@ -363,14 +366,14 @@ def test_requested_scene_objects_are_not_reported_as_additions():
 def test_counted_measurements_are_checked_against_the_settings_in_code():
     # 判定が「問題なし」でも、設定を知らせずに数えた本数が設定と違えば指摘になる
     vision = _fake_vision([_OK, _OK, _OK])
-    vision.measurements = [{"tail_tips_visible": 5, "figure_count": 1}, {"tail_tips_visible": 7, "figure_count": 2},
-                           {"tail_tips_visible": 7, "figure_count": 1}]
+    vision.measurements = [{"tail_tips": [{}] * 5, "figure_count": 1}, {"tail_tips": [{}] * 7, "figure_count": 2},
+                           {"tail_tips": [{}] * 7, "figure_count": 1}]
     with tempfile.TemporaryDirectory() as tmp:
         _run(["--badge", "57", "--mode", "4", "--out", tmp, "--skip-canva"], generate=_FakeGenerator(), vision=vision)
         (run_dir,) = Path(tmp).iterdir()
         log = json.loads((run_dir / "stage4_correct" / "analysis_log.json").read_text(encoding="utf-8"))
     assert [entry["action"] for entry in log] == ["corrected", "corrected", "passed"]
-    assert any("先端が見えているのは 5 本。設定は 7 本" in item for item in log[0]["missing"])
+    assert any("先端が見えているのは 5 本（" in item and "設定は 7 本" in item for item in log[0]["missing"])
     assert any("2 体描かれている" in item for item in log[1]["composition_issues"])
     # 数える呼び出しには設定（本数）を渡さない
     blind = next(call for call in vision.seen if "見えているとおりに数えて" in call["text"])
@@ -417,7 +420,7 @@ def test_failed_inspection_and_failed_synthesis_are_recorded_not_hidden():
 
 def test_joint_run_inspects_each_character_then_draws_them_together():
     generator, vision = _FakeGenerator(), _fake_vision([_OK, _OK, _OK, _OK])
-    vision.measurements = [{"tail_tips_visible": 8, "figure_count": 1}] * 2 + [{"tail_tips_visible": 7, "figure_count": 1}] * 2
+    vision.measurements = [{"tail_tips": [{}] * 8, "figure_count": 1}] * 2 + [{"tail_tips": [{}] * 7, "figure_count": 1}] * 2
     vision.mixing = {"mixed": ["73(ナトミ) に 85(ハッコ) の番号"]}
     with tempfile.TemporaryDirectory() as tmp:
         code, out, _ = _run(["--joint", "85:0,73:3", "--scene", "公園の芝生", "--out", tmp, "--skip-canva"],
@@ -433,7 +436,8 @@ def test_joint_run_inspects_each_character_then_draws_them_together():
         assert (run_dir / "stage5_final" / "joint_01.png").is_file()
         meta = json.loads((run_dir / "run_meta.json").read_text(encoding="utf-8"))
         prompt = (run_dir / "prompt.txt").read_text(encoding="utf-8")
-    assert [s["shape"]["mode"] for s in meta["subjects"]] == [0, 3] and meta["status"] == "ok"
+    # 取り違えが見つかった合同の完成画像も、指摘が残った完成画像として返す
+    assert [s["shape"]["mode"] for s in meta["subjects"]] == [0, 3] and meta["status"] == "ok_with_issues"
     rough_85, rough_73, final = generator.calls
     assert "公園の芝生" not in rough_85["prompt"] and "立方体" in rough_85["prompt"] and "膨体" in rough_73["prompt"]
     assert [ref["role"] for ref in final["references"][:2]] == ["検査を通ったラフ: 85(ハッコ)", "検査を通ったラフ: 73(ナトミ)"]
@@ -442,10 +446,14 @@ def test_joint_run_inspects_each_character_then_draws_them_together():
     assert "持ち主のキャラクターにだけ描きます" in prompt
     assert meta["stages"]["stage5"]["mixing"] == {
         "joint_01.png": {"mixed": ["73(ナトミ) に 85(ハッコ) の番号"], "skipped": False}}
-    assert vision.seen[-1]["labels"] == ["検査対象の完成画像"] and "85(ハッコ)" in vision.seen[-1]["text"]
+    # 各キャラクターの検査を通ったラフを配色の基準として添え、色の混ざりも見る（2026-11-25 の 26 と 63 の寝室）
+    assert vision.seen[-1]["labels"] == ["検査対象の完成画像", "配色の基準: 85(ハッコ)（検査を通ったラフ）",
+                                         "配色の基準: 73(ナトミ)（検査を通ったラフ）"]
+    assert "85(ハッコ)" in vision.seen[-1]["text"] and "「配色: <名前> の <部位>" in vision.seen[-1]["text"]
     for expected in ("1 体目: 85(ハッコ)", "2 体目: 73(ナトミ)", "Mode 00 立方体", "Mode 03 膨体", "公園の芝生", "同じ縮尺"):
         assert expected in prompt, expected
-    for bad in (["--joint", "85:0"], ["--joint", "85:0,73:3", "--layout", "sequence"], ["--joint", "85:0,73:x"]):
+    # 数字でない値は物の名前として読む（#13）。「:」が無い・1 体だけ・途中経過は受け付けない
+    for bad in (["--joint", "85:0"], ["--joint", "85:0,73:3", "--layout", "sequence"], ["--joint", "85:0,73"]):
         code, _, _ = _run(bad + ["--dry-run"])
         assert code == 2, bad
 
@@ -524,7 +532,7 @@ def test_joint_synthesis_failure_is_returned_without_using_individual_roughs():
 
 def test_joint_run_fails_without_finals_when_the_synthesis_fails():
     generator, vision = _FakeGenerator(fail_on="[清書の依頼]"), _fake_vision([_OK, _OK, _OK, _OK])
-    vision.measurements = [{"tail_tips_visible": 8, "figure_count": 1}] * 2 + [{"tail_tips_visible": 7, "figure_count": 1}] * 2
+    vision.measurements = [{"tail_tips": [{}] * 8, "figure_count": 1}] * 2 + [{"tail_tips": [{}] * 7, "figure_count": 1}] * 2
     with tempfile.TemporaryDirectory() as tmp:
         code, _, _ = _run(["--joint", "85:0,73:3", "--out", tmp, "--skip-canva"], generate=generator, vision=vision)
         (run_dir,) = Path(tmp).iterdir()

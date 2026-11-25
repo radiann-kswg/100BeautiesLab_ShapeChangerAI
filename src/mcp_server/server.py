@@ -100,6 +100,32 @@ class InputImage(_Base):
                                                     "（source_url と license が必須）")
     source_url: str = Field("", max_length=500, description="provenance が cc0 / public_domain のときの、出典の URL")
     license: str = Field("", max_length=200, description="provenance が cc0 / public_domain のときの、ライセンスの表記（例: CC0 1.0）")
+    subject: Optional[int] = Field(None, ge=1, le=4, description="合同の物品化で、role: object の画像が何体目のキャラクターの"
+                                                                 "変形先の参考か（1 始まり。1 体につき 1 枚まで）")
+
+
+_PART = "物の部分の名前（40 文字まで）"
+
+
+class Parts(_Base):
+    """物品化で、体の部位を物の部分に当てる指定。指定した部位は arms・legs・appendages より優先する。"""
+
+    head: Optional[str] = Field(None, max_length=40, description=f"頭 → {_PART}")
+    face: Optional[str] = Field(None, max_length=40, description=f"顔を描く物の部分（face: none とは同時に指定できない）")
+    chest: Optional[str] = Field(None, max_length=40, description=f"胸 → {_PART}")
+    torso: Optional[str] = Field(None, max_length=40, description=f"胴 → {_PART}（例: 背もたれ）")
+    waist: Optional[str] = Field(None, max_length=40, description=f"腰 → {_PART}（例: 座面）")
+    hips: Optional[str] = Field(None, max_length=40, description=f"尻 → {_PART}")
+    arms: Optional[str] = Field(None, max_length=40, description=f"腕 → {_PART}（例: 肘掛け）")
+    legs: Optional[str] = Field(None, max_length=40, description=f"脚 → {_PART}（例: 前脚）")
+    ears: Optional[str] = Field(None, max_length=40, description=f"耳 → {_PART}")
+    tail: Optional[str] = Field(None, max_length=40, description=f"尾 → {_PART}（tail_layout とは同時に指定できない）")
+
+
+_PARTS = "物品化で、体の部位を物の部分に当てる（例: {\"arms\": \"肘掛け\", \"legs\": \"前脚\", \"torso\": \"背もたれ\"}）。object のときだけ"
+_EXPRESSION = ("表情の指定（例: 困り眉でおちょくりながら甘やかす）。[表現の約束] の「穏やかか楽しげ」の代わりにこれに従う"
+               "（全年齢の範囲は保つ）。face: none とは同時に指定できない")
+_TAIL_LAYOUT = "尾の配置（例: 背もたれの左右から 3 本ずつ）。プロンプトと検査の両方に渡る"
 
 
 def _images_field() -> Any:
@@ -148,12 +174,17 @@ class GenerateCharacterInput(_Common):
     arms: Optional[Limb] = None
     legs: Optional[Limb] = None
     appendages: Optional[Appendages] = None
+    parts: Optional[Parts] = Field(None, description=_PARTS)
+    expression: str = Field("", max_length=200, description=_EXPRESSION)
+    tail_layout: str = Field("", max_length=200, description=_TAIL_LAYOUT)
     quick: bool = Field(False, description="検査なしで 1 回だけ生成する")
 
     @model_validator(mode="after")
     def _one_target(self) -> "GenerateCharacterInput":
         if (self.mode is None) == (not self.object):
             raise ValueError("mode（形状番号）か object（物品化の変形先の名前）の、どちらか一方を指定してください。")
+        if self.parts and self.parts.model_dump(exclude_none=True) and not self.object:
+            raise ValueError("parts は object（物品化）と一緒に指定してください。")
         if self.object and (self.layout != "single" or self.amount != 1.0 or self.size != 1.0):
             raise ValueError("object（物品化）は layout: single・変形完了だけに対応しています（amount と size は既定のまま）。")
         if self.face and not self.object:
@@ -168,15 +199,39 @@ class GenerateCharacterInput(_Common):
 
 class JointSubject(_Base):
     id: str = Field(..., description="番号・バッジ、または名前の一部")
-    mode: int = Field(..., ge=0, le=15)
+    mode: Optional[int] = Field(None, ge=0, le=15, description="形状番号。object とどちらか一方を指定する")
+    object: str = Field("", max_length=60, description="物品化の変形先の名前（例: ベッド）。mode とどちらか一方を指定する")
     state: str = Field("", max_length=200, description="このキャラクターの変形前の状態（単体生成の state と同じ）")
+    face: Optional[Literal["keep", "none"]] = Field(None, description="物品化で顔を残すか。object のときだけ")
+    arms: Optional[Limb] = Field(None, description="このキャラクターの腕の扱い（省くと全員の arms）")
+    legs: Optional[Limb] = Field(None, description="このキャラクターの脚の扱い（省くと全員の legs）")
+    appendages: Optional[Appendages] = Field(None, description="このキャラクターの耳と尾の扱い（省くと全員の appendages）")
+    parts: Optional[Parts] = Field(None, description=_PARTS)
+    expression: str = Field("", max_length=200, description=_EXPRESSION)
+    tail_layout: str = Field("", max_length=200, description=_TAIL_LAYOUT)
+
+    @model_validator(mode="after")
+    def _one_target(self) -> "JointSubject":
+        if (self.mode is None) == (not self.object):
+            raise ValueError(f"{self.id}: mode（形状番号）か object（物の名前）の、どちらか一方を指定してください。")
+        return self
 
 
 class GenerateJointInput(_Common):
-    subjects: list[JointSubject] = Field(..., min_length=2, max_length=4)
+    subjects: list[JointSubject] = Field(..., min_length=2, max_length=4,
+                                         description="キャラクターごとの形状（mode）か物（object）。混ぜてもよい")
+    composition: Literal["showcase", "scene"] = Field(
+        "showcase", description="showcase: 全員を同じ床に並べる（既定）/ scene: scene に書いた場面へ全員を溶け込ませる"
+                                "（置き方とキャラクターどうしの関係は scene に書く。scene が必須）")
     arms: Optional[Limb] = None
     legs: Optional[Limb] = None
     appendages: Optional[Appendages] = None
+
+    @model_validator(mode="after")
+    def _scene(self) -> "GenerateJointInput":
+        if self.composition == "scene" and not self.scene.strip():
+            raise ValueError("composition: scene には、溶け込ませる場面（scene）の指定が必要です。")
+        return self
 
 
 class GenerateFromNaturalInput(_Base):
@@ -188,14 +243,60 @@ class GenerateFromNaturalInput(_Base):
                                              "（依頼文の読み取りには OpenAI の API を使う）")
 
 
+_KEEP = "省くと前回の値を引き継ぎ、渡すと前回の値と入れ替える。空文字で前回の指定を消す"
+
+
+class SubjectChange(_Base):
+    index: int = Field(..., ge=1, le=4, description="何体目のキャラクターか（1 始まり。前回の subjects の順）")
+    state: Optional[str] = Field(None, max_length=200)
+    face: Optional[Literal["keep", "none", ""]] = None
+    arms: Optional[Literal["keep", "fold", "hide", ""]] = None
+    legs: Optional[Literal["keep", "fold", "hide", ""]] = None
+    appendages: Optional[Literal["keep", "integrate", ""]] = None
+    parts: Optional[Parts] = Field(None, description="部位の割り当てを丸ごと入れ替える（{} で消す）")
+    expression: Optional[str] = Field(None, max_length=200)
+    tail_layout: Optional[str] = Field(None, max_length=200)
+
+
 class IterateInput(_Base):
     run_id: str = Field(..., description="起点にする実行（shapechange_list_runs の run_id）")
-    revisions: list[str] = Field(default_factory=list, description="前回から変える点。赤入れ画像（role: markup）だけで指示する場合は省ける")
+    revisions: list[str] = Field(default_factory=list, description="前回から変える点。赤入れ画像（role: markup）か、"
+                                                                   "下の描き方の指定の上書きだけで直す場合は省ける")
     images: list[InputImage] = _images_field()
     quick: bool = Field(False, description="true にすると、起点の画像の編集 1 回だけで仕上げる（観察・検査・Canva を省き、完成画像は 1 枚）")
-    dry_run: bool = Field(False, description=_DRY_RUN)
+    dry_run: bool = Field(False, description=_DRY_RUN + "。上書きした指定は overrides に「前回 → 今回」で出る")
     count: Optional[int] = Field(None, ge=1, le=4)
     skip_canva: bool = False
+    # 描き方の指定の上書き（キャラクター・形状・物・layout は変えられない）
+    arms: Optional[Literal["keep", "fold", "hide", ""]] = Field(None, description=_KEEP)
+    legs: Optional[Literal["keep", "fold", "hide", ""]] = Field(None, description=_KEEP)
+    appendages: Optional[Literal["keep", "integrate", ""]] = Field(None, description=_KEEP)
+    face: Optional[Literal["keep", "none", ""]] = Field(None, description=_KEEP)
+    parts: Optional[Parts] = Field(None, description=_PARTS + "。" + _KEEP + "（{} で消す）")
+    expression: Optional[str] = Field(None, max_length=200, description=_EXPRESSION + "。" + _KEEP)
+    tail_layout: Optional[str] = Field(None, max_length=200, description=_TAIL_LAYOUT + "。" + _KEEP)
+    cues: Optional[list[Literal["face", "palette", "number", "ears", "tail", "hair", "outfit"]]] = Field(
+        None, max_length=7, description="見分ける手がかり。" + _KEEP + "（[] で消す）")
+    cue_note: Optional[str] = Field(None, max_length=120, description=_KEEP)
+    extra: Optional[str] = Field(None, max_length=600, description=_KEEP)
+    scene: Optional[str] = Field(None, max_length=600, description=_KEEP)
+    style: Optional[str] = Field(None, max_length=300, description=_KEEP)
+    composition: Optional[Literal["showcase", "scene"]] = Field(None, description=_KEEP)
+    state: Optional[str] = Field(None, max_length=200, description="単体の状態。" + _KEEP)
+    costume: Optional[str] = Field(None, max_length=200, description="単体の衣装。" + _KEEP)
+    subjects: list[SubjectChange] = Field(default_factory=list, max_length=4,
+                                          description="合同の改稿で、キャラクターごとに上書きする指定")
+
+    def changes(self) -> dict[str, Any]:
+        data = self.model_dump(include=set(tools.CHANGEABLE), exclude_none=True)
+        if "parts" in data:
+            data["parts"] = {key: value for key, value in data["parts"].items() if value}
+        return data
+
+    def subject_changes(self) -> list[dict[str, Any]]:
+        return [{**item.model_dump(exclude_none=True),
+                 **({"parts": {k: v for k, v in item.parts.model_dump().items() if v}} if item.parts else {})}
+                for item in self.subjects]
 
 
 class UploadSlotInput(_Base):
@@ -276,13 +377,17 @@ async def shapechange_generate_from_natural(params: GenerateFromNaturalInput) ->
 async def shapechange_iterate(params: IterateInput) -> str:
     """以前の実行と同じ指定で、その完成画像を起点に Stage 3〜5 をやり直す。課金を伴う。
     変える点は revisions の文か、起点の画像に赤で描き込んだ画像（images の role: markup）で伝える。両方あれば両方使う。
+    腕・脚・表情・parts・tail_layout などの描き方の指定は、同じ名前の引数で上書きできる（合同は subjects に index を添える）。
     quick: true は起点の画像の編集 1 回だけ。サーバーが止まったあとの実行も、GCS に残っていれば起点にできる。"""
-    if not params.revisions and not any(image.role == "markup" for image in params.images):
-        return _json({"status": "error", "message": "revisions（変える点）か、赤入れ画像（images の role: markup）のどちらかを指定してください。"})
+    changes, subject_changes = params.changes(), params.subject_changes()
+    if not (params.revisions or changes or subject_changes or any(image.role == "markup" for image in params.images)):
+        return _json({"status": "error", "message": "revisions（変える点）、赤入れ画像（images の role: markup）、"
+                                                     "描き方の指定の上書きのどれかを指定してください。"})
     overrides = {"images": [image.model_dump() for image in params.images], "quick": params.quick,
                  "count": params.count or (1 if params.quick else None), "skip_canva": params.skip_canva}
     try:
-        argv = await asyncio.to_thread(tools.iterate_argv, params.run_id, params.revisions, overrides)
+        argv = await asyncio.to_thread(tools.iterate_argv, params.run_id, params.revisions, overrides,
+                                       changes, subject_changes)
     except ValueError as err:
         return _json({"status": "error", "message": str(err)})
     return await _generate("iterate", argv, params.dry_run)

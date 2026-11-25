@@ -11,7 +11,9 @@
   Stage 4  ラフを検査し、問題のあるものを修正または作り直す
   Stage 5  検査を通ったラフから完成画像を清書し、Canva で仕上げる
 
-``--object`` は、形状番号の代わりに家具や道具などの物の名前を指定する物品化（寸法を持たない。1 体・1 枚絵だけ）。
+``--object`` は、形状番号の代わりに家具や道具などの物の名前を指定する物品化（寸法を持たない。layout は single だけ）。
+``--part 部位=物の部分`` で、体の部位を物の部分に当てる（物品化だけ）。合同（``--joint`` / ``--subjects``）では、
+キャラクターごとに形状か物を選べる。
 ``--quick`` は Stage 1 のプロンプトで 1 回だけ生成する（検査なし）。加筆の起点があれば、その画像の
 編集 1 回になる。``--images`` は依頼者の入力画像（加筆の起点・赤入れ・構図参考・参考画像）で、役割ごとに
 渡すステージが決まっている（``input_images.py``）。
@@ -21,7 +23,9 @@
     python -m src.pipeline.shape_pipeline --badge 57 --mode 4
     python -m src.pipeline.shape_pipeline --badge 57 --mode 4 --quick
     python -m src.pipeline.shape_pipeline --badge 57 --object "シャチ型の浮き輪" --dry-run
+    python -m src.pipeline.shape_pipeline --badge 63 --object ソファ --part arms=肘掛け --part legs=前脚 --dry-run
     python -m src.pipeline.shape_pipeline --joint 85:0,73:3
+    python -m src.pipeline.shape_pipeline --joint 26:ベッド,63:ソファ --composition scene --scene "寝室" --dry-run
     python -m src.pipeline.shape_pipeline --natural "85(ハッコ)が箱化している様子"
     python -m src.pipeline.shape_pipeline --badge 57 --mode 4 --iterate-from <実行フォルダー名> --revisions "尾を 7 本に"
     python -m src.pipeline.shape_pipeline --badge 57 --mode 4 --images references/images.json --dry-run
@@ -43,20 +47,23 @@ from typing import Any, Callable
 
 from ..shape import cues as cue_rules
 from ..shape.modes import APPENDAGE_CHOICES, LIMB_CHOICES, build_shape_spec
-from ..shape.objects import FACE_CHOICES, build_object_spec, is_object, shape_label
+from ..shape.objects import FACE_CHOICES, PARTS, apply_details, build_object_spec, is_object, parse_parts, shape_label
 from ..shape.vrc_source import MODE_COUNT, ShaderSource, ShapeSourceError, load_shader_source, shapechange_root
 from ..utils import dataset
 from ..utils.paths import build_run_dir, default_output_base, git_commit, project_root, references_dir
 from ..utils.provider import GenerationResult, ProviderError
 from ..utils.run_log import finalize_run_logs, initialize_run_logs
 from . import input_images
-from .correction_generator import correct_roughs, final_issues, inspect_final, inspect_joint_mixing
+from .correction_generator import correct_roughs, final_issues, inspect_final, inspect_joint_mixing, retry_issues
 from .design_reference import Confirm, ReferenceCancelled, Vision, observation_block, observe_design
 from .final_generator import JOINT_HEADER, SINGLE_HEADER, generate_finals, rough_reference
 from .input_images import for_stage
 from .prompt_builder import ITERATE_ROLE, LAYOUT_ASPECT, LAYOUTS, build_joint_prompt, build_prompt
 
 PROVIDERS = ("gemini", "openai")
+#: 合同の --subjects で、キャラクターごとに指定できる項目。
+SUBJECT_KEYS = ("id", "mode", "object", "state", "face", "arms", "legs", "appendages", "parts", "expression",
+                "tail_layout")
 Generator = Callable[..., GenerationResult]
 #: ステージ完了の通知。(ステージ名, 画像パス, 実行フォルダー) を受け取る。
 StageCallback = Callable[[str, list[Path], Path], None]
@@ -195,7 +202,14 @@ def build_parser() -> argparse.ArgumentParser:
                                                  "体型と着用物を変える自由な文")
     who.add_argument("--costume", default="", help="変形前の姿の衣装。DB の衣装名（miko など。--dry-run に一覧）か、衣装を変える自由な文")
     who.add_argument("--states", default="", metavar="状態;状態", help="--joint の各キャラクターの状態（--joint と同じ順に ; 区切り。空欄は既定）")
-    who.add_argument("--joint", metavar="ID:形状,ID:形状", help="複数キャラクターを 1 枚に描く（例: 85:0,73:3。2〜4 体）")
+    who.add_argument("--joint", metavar="ID:形状,ID:形状",
+                     help="複数キャラクターを 1 枚に描く（例: 85:0,73:3。2〜4 体）。形状番号の代わりに物の名前を書くと物品化"
+                          "（例: 26:ベッド,63:ソファ。名前に , と : は使えない）")
+    who.add_argument("--subjects", default="", metavar="JSON|FILE",
+                     help="合同の指定を、キャラクターごとの JSON の配列（か、それを書いた .json）で渡す: "
+                          '[{"id": "26", "object": "ベッド", "parts": {"arms": "枕"}, "expression": "…", '
+                          '"tail_layout": "…", "face": "keep", "state": "…"}, {"id": "63", "mode": 4}]。'
+                          f"使える項目: {', '.join(SUBJECT_KEYS)}")
     who.add_argument("--natural", metavar="依頼文", help="自然文の依頼からキャラクターと形状を読み取る")
 
     shape = parser.add_argument_group("形状")
@@ -210,6 +224,12 @@ def build_parser() -> argparse.ArgumentParser:
     shape.add_argument("--arms", choices=LIMB_CHOICES, help="腕の扱い（既定はシェーダーの既定値。物品化は fold）")
     shape.add_argument("--legs", choices=LIMB_CHOICES, help="脚の扱い（既定はシェーダーの既定値。物品化は fold）")
     shape.add_argument("--appendages", choices=APPENDAGE_CHOICES, help="耳と尾の扱い（既定 keep: 形を保つ）")
+    shape.add_argument("--part", action="append", default=[], metavar="部位=物の部分",
+                       help="物品化で、体の部位を物の部分に当てる（例: arms=肘掛け。繰り返して指定）。部位は "
+                            + " / ".join(f"{key}（{label}）" for key, label in PARTS.items())
+                            + "。--arms・--legs・--appendages より優先する")
+    shape.add_argument("--tail-layout", default="", metavar="文",
+                       help="尾の配置（例: 背もたれの左右から 3 本ずつ）。プロンプトと検査の両方に渡す")
 
     picture = parser.add_argument_group("絵作り")
     picture.add_argument("--layout", choices=LAYOUTS, default="single",
@@ -224,6 +244,9 @@ def build_parser() -> argparse.ArgumentParser:
     picture.add_argument("--cue-note", default="", help="手がかりの補足（例: 前髪のハート）")
     picture.add_argument("--style", default="", help="画風の指定（既定は参照画像に合わせる）")
     picture.add_argument("--extra", default="", help="追加の作画指定")
+    picture.add_argument("--expression", default="", metavar="文",
+                         help="表情の指定（例: 困り眉でおちょくりながら甘やかす）。[表現の約束] の「穏やかか楽しげ」の"
+                              "代わりにこの指定に従う（全年齢の範囲は保つ）")
     picture.add_argument("--ref", action="append", default=[], metavar="PATH",
                          help="追加の参照画像（references/ か outputs/ の中。複数指定可）")
     picture.add_argument("--images", default="", metavar="JSON|FILE",
@@ -245,6 +268,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--skip-canva", action="store_true", help="Stage 5 の Canva 仕上げを省く")
     run.add_argument("--revisions", default="", help="再生成で変えた点（; 区切り）")
     run.add_argument("--retry-of", default="", help="再生成元の実行フォルダー（記録用）")
+    run.add_argument("--overrides", default="", help=argparse.SUPPRESS)   # 改稿で上書きした指定（記録用。コネクタが渡す）
     run.add_argument("--out", help="出力ベース（既定 outputs/）")
     run.add_argument("--dry-run", action="store_true", help="生成せず、プロンプトと参照画像を表示する")
     run.add_argument("--list-modes", action="store_true", help="形状の一覧と寸法を表示する")
@@ -338,14 +362,20 @@ class Plan:
         return self.args.rough_count or (2 if self.joint else 3)
 
 
-def _joint_references(plan: Plan) -> list[dict[str, Any]]:
-    """合同の 1 枚に添付する、入力画像と各キャラクターの公式画像 1 枚ずつ。
+def _joint_references(plan: Plan, final: bool = False) -> list[dict[str, Any]]:
+    """合同の 1 枚に添付する、入力画像と、各キャラクターの公式画像 1 枚ずつと変形先の参考。
 
-    公式画像の役割には、誰の画像かを書く（持ち主の分からない画像から、識別記号が別のキャラクターへ写るのを防ぐ）。
+    公式画像と変形先の参考の役割には、誰の画像かを書く（持ち主の分からない画像から、識別記号が別のキャラクターへ
+    写るのを防ぐ）。``final`` は 5 段階の清書で、赤入れがあれば加筆の起点を渡さない（``for_stage`` と同じ理由）。
     """
-    return plan.shared_references + [
-        {**ref, "role": f"{ref['role']}（{subject.character['name_ja']}）"}
-        for subject in plan.subjects for ref in subject.references[:1]
+    shared = plan.shared_references
+    if final and any(ref.get("kind") == "markup" for ref in shared):
+        shared = [ref for ref in shared if ref.get("kind") != "base"]
+    return shared + [
+        {**ref, "role": f"{ref['role']}（{subject.character['name_ja']}）", "owner": subject.character["name_ja"]}
+        for subject in plan.subjects
+        for ref in [ref for ref in subject.references if ref.get("official")][:1]
+        + [ref for ref in subject.references if ref.get("kind") == "object"]
     ]
 
 
@@ -354,8 +384,59 @@ def _build_joint_prompt(plan: Plan, references: list[dict[str, Any]],
     return build_joint_prompt(
         [(subject.character, subject.spec, observations.get(subject.key, "")) for subject in plan.subjects],
         references=references, scene=plan.args.scene, style=plan.args.style, extra=plan.args.extra,
-        revisions=plan.revisions,
+        revisions=plan.revisions, composition=plan.args.composition,
     )
+
+
+def joint_subjects(joint: str, states: str, subjects: str) -> list[dict[str, Any]]:
+    """合同の指定（``--joint`` と ``--states``、または ``--subjects``）を、キャラクターごとの辞書の並びにする。"""
+    if subjects:
+        text = subjects.strip()
+        if not text.startswith("["):
+            file = Path(text).expanduser()
+            if not file.is_file():
+                raise ValueError(f"--subjects は JSON の配列か、それを書いたファイルを指定してください: {subjects}")
+            text = file.read_text(encoding="utf-8-sig")
+        try:
+            items = json.loads(text)
+        except json.JSONDecodeError as err:
+            raise ValueError(f"--subjects を JSON として読めません: {err}") from err
+        if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+            raise ValueError('--subjects は [{"id": "26", "object": "ベッド"}, …] の形で指定してください。')
+        for number, item in enumerate(items, start=1):
+            unknown = sorted(set(item) - set(SUBJECT_KEYS))
+            if unknown:
+                raise ValueError(f"--subjects の {number} 体目に使えない項目があります: {', '.join(unknown)}"
+                                 f"（使える項目: {', '.join(SUBJECT_KEYS)}）")
+    else:
+        pairs = [item.strip().rsplit(":", 1) for item in joint.split(",") if item.strip()]
+        if any(len(pair) != 2 or not pair[0].strip() or not pair[1].strip() for pair in pairs):
+            raise ValueError("--joint は「ID:形状番号」か「ID:物の名前」を、カンマ区切りで指定してください（例: 85:0,73:ソファ）。")
+        state_list = [item.strip() for item in states.split(";")] if states else []
+        if len(state_list) > len(pairs):
+            raise ValueError("--states の件数が --joint のキャラクター数より多くなっています。")
+        state_list += [""] * (len(pairs) - len(state_list))
+        items = [{"id": token.strip(), **({"mode": int(value)} if value.strip().isdigit() else {"object": value.strip()}),
+                  "state": state} for (token, value), state in zip(pairs, state_list)]
+    if not 2 <= len(items) <= 4:
+        raise ValueError("合同は 2〜4 体で指定してください。")
+    for number, item in enumerate(items, start=1):
+        has_mode = isinstance(item.get("mode"), int) and not isinstance(item.get("mode"), bool)
+        if not str(item.get("id") or "").strip() or has_mode == bool(str(item.get("object") or "").strip()):
+            raise ValueError(f"合同の {number} 体目には、id と、mode（形状番号）か object（物の名前）のどちらか一方が必要です。")
+        # JSON 経由でも、CLI の choices と同じ値だけを通す（知らない値はプロンプトを組む途中で KeyError になる）
+        if has_mode and not 0 <= item["mode"] < MODE_COUNT:
+            raise ValueError(f"合同の {number} 体目の mode は 0〜{MODE_COUNT - 1} で指定してください: {item['mode']}")
+        for key, choices in (("face", FACE_CHOICES), ("arms", LIMB_CHOICES), ("legs", LIMB_CHOICES),
+                             ("appendages", APPENDAGE_CHOICES)):
+            if item.get(key) not in (None, "", *choices):
+                raise ValueError(f"合同の {number} 体目の {key} は {' / '.join(choices)} のいずれかです: {item[key]}")
+        for key in ("id", "object", "state", "expression", "tail_layout"):
+            if not isinstance(item.get(key, ""), (str, int)) or isinstance(item.get(key), bool):
+                raise ValueError(f"合同の {number} 体目の {key} は文字列で指定してください。")
+        if not isinstance(item.get("parts") or {}, dict):
+            raise ValueError(f'合同の {number} 体目の parts は {{"arms": "肘掛け"}} の形で指定してください。')
+    return items
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -363,17 +444,27 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     args = parser.parse_args(argv)
     if args.list_modes or args.list_characters:
         return args
-    if args.joint:
-        if args.badge or args.name or args.mode is not None:
-            parser.error("--joint は --badge / --name / --mode と一緒に指定できません。")
+    args.subject_list = []
+    if args.joint and args.subjects:
+        parser.error("--joint と --subjects は、どちらか一方で指定してください。")
+    if args.joint or args.subjects:
+        if args.badge or args.name or args.mode is not None or args.object:
+            parser.error("合同（--joint / --subjects）は --badge / --name / --mode / --object と一緒に指定できません。"
+                         "形状や物はキャラクターごとに指定します。")
         if args.layout != "single" or args.amount != 1.0:
-            parser.error("--joint は --layout single・変形完了だけに対応しています。")
+            parser.error("合同は --layout single・変形完了だけに対応しています。")
         if args.state or args.costume:
-            parser.error("--joint では、状態を --states でキャラクターごとに指定してください（--costume は単体だけ）。")
-        if args.object:
-            parser.error("--object（物品化）は 1 体だけに対応しています。--joint と一緒には指定できません。")
-        if args.composition != "showcase" or args.cues or args.cue_note:
-            parser.error("--composition scene・--cues・--cue-note は、まだ 1 体の生成だけに対応しています。")
+            parser.error("合同では、状態をキャラクターごとに指定してください（--states か --subjects。--costume は単体だけ）。")
+        if args.cues or args.cue_note:
+            parser.error("--cues・--cue-note は、まだ 1 体の生成だけに対応しています。")
+        if args.face or args.part or args.expression or args.tail_layout:
+            parser.error("合同では、--face・--part・--expression・--tail-layout を --subjects でキャラクターごとに指定してください。")
+        if args.subjects and args.states:
+            parser.error("--subjects では、状態を各キャラクターの state に書いてください（--states は --joint 用）。")
+        try:
+            args.subject_list = joint_subjects(args.joint or "", args.states, args.subjects)
+        except ValueError as err:
+            parser.error(str(err))
     elif args.states:
         parser.error("--states は --joint と組み合わせてください（単体は --state）。")
     elif args.object:
@@ -383,7 +474,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
             parser.error("--object（物品化）は --layout single・変形完了だけに対応しています（--amount と --size は使えません）。")
     elif args.mode is None:
         parser.error("--mode か --object を指定してください（形状は --list-modes で一覧）。")
-    if args.face and not args.object:
+    if args.face and not args.object and not args.subject_list:
         parser.error("--face は --object（物品化）と組み合わせてください。")
     if args.composition == "scene":
         if args.layout != "single" or args.amount != 1.0:
@@ -472,48 +563,59 @@ def build_plan(args: argparse.Namespace, argv: list[str] | None = None, *,
             locate=lambda raw: _locate(raw, output_base, "--images の path"),
             fetch=fetch or _fetch_object, iterate_base=iterate_image,
         )
-        if not args.object and any(image["kind"] == "object" for image in images):
-            raise ValueError("役割 object（変形先の参考）の画像は、--object（物品化）のときだけ使えます。")
+        joint = bool(getattr(args, "subject_list", None))
+        if joint:
+            entries = [dict(item) for item in args.subject_list]
+        else:
+            entries = [{"mode": args.mode, "object": args.object, "state": args.state, "face": args.face,
+                        "parts": args.part, "expression": args.expression, "tail_layout": args.tail_layout}]
+        object_images = [image for image in images if image["kind"] == "object"]
+        for image in object_images:
+            index = image.get("subject") or (None if joint else 1)
+            if index is None or index > len(entries) or not entries[index - 1].get("object"):
+                raise ValueError("役割 object（変形先の参考）の画像は、物品化するキャラクターのものだけ使えます"
+                                 + ("（合同では subject に何体目かを書く）。" if joint else "（--object のとき）。"))
         if iterate_image and not any(image["kind"] == "base" for image in images):
-            shared.insert(0, _base_reference(iterate_image))    # 役割 base の画像があれば、そちらを起点にする
-        shared = input_images.arrange(shared + images, [])
-        if args.joint and args.quick and not any(ref.get("kind") == "base" for ref in shared):
-            raise ValueError("--joint の --quick は、加筆の起点（--iterate-from か、役割 base の画像）があるときだけ使えます。")
+            base = _base_reference(iterate_image)               # 役割 base の画像があれば、そちらを起点にする
+            if any(image["kind"] == "markup" for image in images):
+                base["stages"] = input_images.without_final(base["stages"])
+            shared.insert(0, base)
+        # 合同の変形先の参考は、そのキャラクターのラフ・検査と清書に渡す（ほかの入力画像は清書だけ）
+        shared = input_images.arrange(shared + [image for image in images if not (joint and image["kind"] == "object")], [])
+        if joint and args.quick and not any(ref.get("kind") == "base" for ref in shared):
+            raise ValueError("合同の --quick は、加筆の起点（--iterate-from か、役割 base の画像）があるときだけ使えます。")
         observations = previous.get("design_observations") if args.quick else None
 
-        if args.joint:
-            pairs = [item.strip().rsplit(":", 1) for item in args.joint.split(",") if item.strip()]
-            if not 2 <= len(pairs) <= 4 or any(len(pair) != 2 or not pair[1].isdigit() for pair in pairs):
-                raise ValueError("--joint は「ID:形状番号」を 2〜4 件、カンマ区切りで指定してください（例: 85:0,73:3）。")
-            states = [item.strip() for item in args.states.split(";")] if args.states else []
-            if len(states) > len(pairs):
-                raise ValueError("--states の件数が --joint のキャラクター数より多くなっています。")
-            states += [""] * (len(pairs) - len(states))
-            targets = [(dataset.find_any(token, args.work), int(mode), state)
-                       for (token, mode), state in zip(pairs, states)]
+        if joint:
+            targets = [(dataset.find_any(str(entry["id"]).strip(), args.work), entry) for entry in entries]
         else:
-            targets = [(dataset.find_character(badge=args.badge, name=args.name, work_key=args.work),
-                        args.mode, args.state)]
+            targets = [(dataset.find_character(badge=args.badge, name=args.name, work_key=args.work), entries[0])]
 
         subjects: list[Subject] = []
-        for record, mode, state in targets:
-            character = dataset.summarize_character(record, args.form, state=state, costume=args.costume)
-            if args.height_cm and not args.joint:
+        for number, (record, entry) in enumerate(targets, start=1):
+            character = dataset.summarize_character(record, args.form, state=entry.get("state") or "",
+                                                    costume=args.costume)
+            if args.height_cm and not joint:
                 character.update(height_cm=args.height_cm, height_note="実行時の指定")
-            if args.object:
-                spec = build_object_spec(args.object, face=args.face, arms=args.arms, legs=args.legs,
-                                         appendages=args.appendages, height_cm=character["height_cm"])
+            limbs = {key: entry.get(key) or getattr(args, key) for key in ("arms", "legs", "appendages")}
+            if entry.get("object"):
+                spec = build_object_spec(entry["object"], face=entry.get("face"), height_cm=character["height_cm"],
+                                         **limbs)
             else:
-                spec = build_shape_spec(
-                    mode, source, height_cm=character["height_cm"], size=args.size,
-                    arms=args.arms, legs=args.legs, appendages=args.appendages,
-                )
-            cue_rules.apply(spec, args.composition, getattr(args, "cue_list", None), args.cue_note,
-                            # 合同の 1 体ずつのラフは場面なしで描くので、検査にも場面を渡さない
-                            requested="" if args.joint else " / ".join(t for t in (args.scene, args.extra) if t))
+                if entry.get("face"):
+                    raise ValueError(f"{character['name_ja']}: face は物品化（object）のキャラクターだけに指定できます。")
+                spec = build_shape_spec(int(entry["mode"]), source, height_cm=character["height_cm"], size=args.size,
+                                        **limbs)
+            apply_details(spec, parts=parse_parts(entry.get("parts")), tail_layout=entry.get("tail_layout") or "",
+                          expression=entry.get("expression") or "")
+            # 合同の 1 体ずつのラフは場面なしで並べる構図で描くので、構図と検査にも場面を渡さない（場面は清書で使う）
+            cue_rules.apply(spec, "showcase" if joint else args.composition, getattr(args, "cue_list", None),
+                            args.cue_note,
+                            requested="" if joint else " / ".join(t for t in (args.scene, args.extra) if t))
             official = [] if args.no_refs else dataset.collect_reference_images(record, character["form"])
-            if args.joint:       # 1 体ずつのラフは場面なしで描き、場面と入力画像は合同の清書で使う
-                references = official
+            if joint:       # 1 体ずつのラフは場面なしで描き、場面と入力画像は合同の清書で使う
+                mine = [image for image in object_images if image.get("subject") == number]
+                references = input_images.arrange(mine, official)
 
                 def build(refs: list[dict[str, Any]], character=character, spec=spec) -> str:
                     return build_prompt(character, spec, references=refs, style=args.style)
@@ -530,7 +632,13 @@ def build_plan(args: argparse.Namespace, argv: list[str] | None = None, *,
                                     build=build))
     except (dataset.CharacterLookupError, ShapeSourceError, FileNotFoundError, ValueError) as err:
         raise PipelineInputError(str(err)) from err
-    return Plan(args=args, argv=list(argv or []), source=source, subjects=subjects, shared_references=shared,
+    argv = list(argv or [])
+    if args.subjects and not args.subjects.strip().startswith("["):
+        # 改稿は記録した argv を使い回すので、ファイルの名前ではなく読み込んだ中身を残す（あとで編集・削除されても変わらない）
+        argv = [arg for index, arg in enumerate(argv) if not (
+            arg.startswith("--subjects=") or arg == "--subjects" or (index and argv[index - 1] == "--subjects"))]
+        argv.append("--subjects=" + json.dumps(args.subject_list, ensure_ascii=False))
+    return Plan(args=args, argv=argv, source=source, subjects=subjects, shared_references=shared,
                 revisions=revisions, output_base=output_base, retry_of=retry_of, images=images,
                 observations=observations if isinstance(observations, dict) else {})
 
@@ -552,6 +660,8 @@ def _subject_meta(subject: Subject) -> dict[str, Any]:
             "limbs": spec["limbs"], "appendages": spec["appendages"], "dimensions": spec["dimensions"],
             "dimensions_cm": spec["dimensions_cm"], "face": spec["face"], "before": spec["before"],
             "composition": spec["composition"], "cues": spec["cues"], "cue_note": spec["cue_note"],
+            "parts": spec.get("parts") or {}, "tail_layout": spec.get("tail_layout") or "",
+            "expression": spec.get("expression") or "",
         },
         "reference_images": [{"path": ref["rel"], "role": ref["role"]} for ref in subject.references],
     }
@@ -601,6 +711,7 @@ def execute(
         "extra": args.extra,
         "revisions": plan.revisions,
         "retry_of": plan.retry_of,
+        "overrides": _overrides(args),
         "shared_reference_images": [{"path": ref["rel"], "role": ref["role"]} for ref in plan.shared_references],
         "input_images": input_images.materialize(plan.images, run_dir),
         "sources": _source_meta(plan.source),
@@ -621,6 +732,10 @@ def execute(
                           results=[{"file": name, "status": "ok"} for name in _relative(finals, run_dir)],
                           extra=extra)
         summary.update(status=status, finals=[str(path) for path in finals], errors=errors)
+        if extra.get("issues"):
+            summary["issues"] = extra["issues"]
+            summary["message"] = ("完成画像に検査の指摘が残っています。画像を見て、必要なら赤入れか revisions で改稿してください: "
+                                  + " / ".join(f"{name}: {'、'.join(items)}" for name, items in extra["issues"].items()))
         return summary
 
     def notify(stage: str, paths: list[Path]) -> None:
@@ -697,7 +812,7 @@ def execute(
         if plan.joint:
             roughs = [rough_reference(images[0], f"検査を通ったラフ: {subject.character['name_ja']}")
                       for subject, _, images, _ in best]
-            references = _joint_references(plan)
+            references = _joint_references(plan, final=True)
             final_prompt = _build_joint_prompt(
                 plan, roughs + references, {subject.key: block for subject, block, _, _ in best}
             )
@@ -724,7 +839,7 @@ def execute(
                 return None
             if final_issues(found):
                 print(f"[WARN] Stage 5: {image.name} の検査で指摘がありました: {' / '.join(final_issues(found))}")
-            return found["shape_issues"]
+            return retry_issues(found)
 
         print(f"[INFO] Stage 5: 完成画像を {args.count} 枚清書します。")
         stage5 = generate_finals(
@@ -747,19 +862,33 @@ def execute(
                         "canva": _relative(stage5["canva"], run_dir), "notes": stage5["notes"]}
     if plan.joint:      # 1 体ずつの検査（Stage 4）では見つけられない、キャラクターどうしの取り違えを見る
         characters = [subject.character for subject in plan.subjects]
-        mixing = {image.name: inspect_joint_mixing(image, characters, vision) for image in stage5["synth"]}
+        basis = [images[0] for _, _, images, _ in best]          # 配色の基準（各キャラクターの検査を通ったラフ）
+        mixing = {image.name: inspect_joint_mixing(image, characters, vision, basis) for image in stage5["synth"]}
         for name, inspection in mixing.items():
             if inspection["mixed"]:
                 print(f"[WARN] Stage 5: {name} で識別記号の取り違えが見つかりました: "
                       f"{' / '.join(inspection['mixed'])}")
         stages["stage5"]["mixing"] = summary["mixing"] = mixing
+        issues = {name: inspection["mixed"] for name, inspection in mixing.items() if inspection["mixed"]}
     else:
         stages["stage5"]["inspection"] = summary["final_inspection"] = inspected
         if stage5["retries"]:
             stages["stage5"]["retries"] = summary["final_retries"] = stage5["retries"]
-    return finish("partial" if errors else "ok", finals, errors,
-                  {"model": model, "api_mode": api_mode, "stages": stages,
+        issues = {path.name: final_issues(inspected[path.name]) for path in stage5["synth"]
+                  if path.name in inspected and final_issues(inspected[path.name])}
+    # 指摘が残った完成画像は、完成画像として返しつつ ok と分ける（一覧だけで気付けるように）
+    return finish("partial" if errors else "ok_with_issues" if issues else "ok", finals, errors,
+                  {"model": model, "api_mode": api_mode, "stages": stages, "issues": issues,
                    "design_observations": {subject.key: block for subject, block, _, _ in best if block}})
+
+
+def _overrides(args: argparse.Namespace) -> dict[str, Any]:
+    """改稿で上書きした指定（コネクタの shapechange_iterate が --overrides で渡す。「前回 → 今回」の記録）。"""
+    try:
+        value = json.loads(args.overrides) if args.overrides else {}
+    except json.JSONDecodeError:
+        return {}
+    return value if isinstance(value, dict) else {}
 
 
 def _plan_warnings(plan: Plan) -> list[str]:
@@ -776,7 +905,10 @@ def _plan_warnings(plan: Plan) -> list[str]:
 
 
 def _stage_note(ref: dict[str, Any], joint: bool) -> str:
-    stages = (5,) if joint and not ref.get("official") else ref.get("stages", input_images.ALL_STAGES)
+    """その画像を渡すステージ。合同の入力画像は清書だけ（変形先の参考はそのキャラクターの全ステージ）。"""
+    stages = ref.get("stages", input_images.ALL_STAGES)
+    if joint and not ref.get("official") and ref.get("kind") != "object":
+        stages = (5,)
     return "Stage " + "・".join(str(stage) for stage in stages)
 
 
@@ -797,6 +929,8 @@ def describe_plan(plan: Plan) -> dict[str, Any]:
         "subjects": [{"character": subject.character["name_ja"],
                       "shape": shape_label(subject.spec),
                       "cues": subject.spec["cues"], "cue_note": subject.spec["cue_note"],
+                      "parts": subject.spec.get("parts") or {}, "tail_layout": subject.spec.get("tail_layout") or "",
+                      "expression": subject.spec.get("expression") or "",
                       "state": subject.character["state"] or subject.character["state_note"] or "既定",
                       "costume": subject.character["costume"] or subject.character["costume_note"] or "usual",
                       "selectable_states": subject.character["states"],
@@ -806,8 +940,10 @@ def describe_plan(plan: Plan) -> dict[str, Any]:
         "shared_references": listed(plan.shared_references),
         "input_images": [input_images.describe(image) for image in plan.images],
     }
+    if _overrides(args):
+        summary["overrides"] = _overrides(args)
     if plan.joint:
-        references = _joint_references(plan)
+        references = _joint_references(plan, final=not args.quick)
         if args.quick:
             attachments = references
             joint_prompt = _build_joint_prompt(plan, attachments, plan.observations)
@@ -887,7 +1023,8 @@ def run(argv: list[str] | None = None, *, ask: Callable[..., dict[str, Any]] | N
 
     if interpretation:
         for item in interpretation["subjects"]:
-            print(f"[INFO] 依頼文の読み取り: {item['character']} → Mode {item['mode']:02d} {item['shape']}")
+            shape = item['shape'] if item['mode'] is None else f"Mode {item['mode']:02d} {item['shape']}"
+            print(f"[INFO] 依頼文の読み取り: {item['character']} → {shape}")
         print(f"[INFO] {interpretation['note']}")
     for warning in _plan_warnings(plan):
         print(f"[WARN] {warning}")
@@ -926,7 +1063,9 @@ def run(argv: list[str] | None = None, *, ask: Callable[..., dict[str, Any]] | N
         print(f"[OK] 保存: {path}")
     for error in summary["errors"]:
         print(f"[WARN] {error}")
-    if summary["status"] in ("ok", "partial"):
+    if summary.get("message"):
+        print(f"[WARN] {summary['message']}")
+    if summary["status"] in ("ok", "ok_with_issues", "partial"):
         print("[INFO] 元設定と見比べて notes.md に確認結果を記入してください。")
         return 0
     return 1

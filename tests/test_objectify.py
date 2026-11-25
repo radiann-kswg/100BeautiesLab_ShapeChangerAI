@@ -58,8 +58,8 @@ def test_object_replaces_the_mode_and_takes_only_a_single_finished_picture():
                             (["--amount", "0.5"], "--layout single"), (["--size", "1.5"], "--layout single")):
         code, _, err = _run(["--badge", "57", "--object", ORCA, *extra, "--dry-run"])
         assert code == 2 and expected in err, (extra, err)
-    code, _, err = _run(["--joint", "85:0,73:3", "--object", ORCA, "--dry-run"])
-    assert code == 2 and "1 体だけ" in err
+    code, _, err = _run(["--joint", "85:0,73:3", "--object", ORCA, "--dry-run"])     # 合同の物はキャラクターごとに書く
+    assert code == 2 and "--object と一緒に指定できません" in err
     code, _, err = _run(["--badge", "57", "--mode", "4", "--face", "none", "--dry-run"])
     assert code == 2 and "--face" in err
     code, _, err = _run(["--badge", "57", "--object", "花瓶", "--face", "none", "--cues", "face", "--dry-run"])
@@ -118,7 +118,7 @@ def test_target_image_role_and_public_domain_sources_are_only_for_objects():
 
 def test_object_run_passes_the_target_image_to_every_stage_and_records_its_source():
     generator, vision = _FakeGenerator(), _fake_vision([_OK, _OK])
-    vision.measurements = [{"tail_tips_visible": 7, "figure_count": 0}] * 2       # 顔の無い物は 0 体と数えられる
+    vision.measurements = [{"tail_tips": [{}] * 7, "figure_count": 0}] * 2       # 顔の無い物は 0 体と数えられる
     with tempfile.TemporaryDirectory() as tmp:
         source = Path(tmp) / "in"
         source.mkdir()
@@ -131,7 +131,7 @@ def test_object_run_passes_the_target_image_to_every_stage_and_records_its_sourc
 
         # 役割 object の画像は、物品化のときだけ使える
         code, _, err = _run(["--badge", "57", "--mode", "4", "--out", tmp, "--images", spec, "--dry-run"])
-        assert code == 2 and "--object（物品化）のときだけ" in err
+        assert code == 2 and "物品化するキャラクターのものだけ" in err
 
         code, out, _ = _run(argv + ["--dry-run"])
         assert code == 0 and [path.name for path in Path(tmp).iterdir()] == ["in"]
@@ -176,13 +176,13 @@ def test_object_run_passes_the_target_image_to_every_stage_and_records_its_sourc
 
 def test_tail_count_is_checked_only_when_the_tail_keeps_its_form():
     character = {"tail_count": 7}
-    measured = {"tail_tips_visible": 5, "figure_count": 2}
+    measured = {"tail_tips": [{"position": "右"}] * 5, "figure_count": 2}
     for appendages, tails_reported in (("keep", True), ("integrate", False)):
-        result = {"missing": [], "composition_issues": []}
+        result = {"missing": [], "composition_issues": [], "violations": []}
         correction_generator._measured_issues(measured, character, result,
                                               build_object_spec("ソファ", appendages=appendages))
         assert bool(result["missing"]) is tails_reported and result["composition_issues"] == []
-    result = {"missing": [], "composition_issues": []}
+    result = {"missing": [], "composition_issues": [], "violations": []}
     correction_generator._measured_issues(measured, character, result)          # 形状の変形は、これまでどおり
     assert result["missing"] and result["composition_issues"]
 
