@@ -200,7 +200,7 @@ def test_each_stage_gets_only_the_images_for_its_role():
         with Image.open(run_dir / "inputs" / "composition_01.png") as gray:
             assert gray.mode == "L"
 
-    assert run_dir.name.endswith("_gemini_mode04_NumberTales-57_iter1") and meta["iteration"] == 1
+    assert run_dir.name.endswith("_mixed_mode04_NumberTales-57_iter1") and meta["iteration"] == 1
     assert inputs == ["base_01.png", "composition_01.png", "markup_01.png", "reference_01.jpg"]
     assert [(item["role"], item["provenance"], item["stages"]) for item in meta["input_images"]] == [
         ("reference", "own_photo", [3, 5]), ("composition", "own_work", [3]),

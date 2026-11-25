@@ -147,7 +147,7 @@ def test_object_run_passes_the_target_image_to_every_stage_and_records_its_sourc
         notes = (run_dir / "notes.md").read_text(encoding="utf-8")
         assert (run_dir / "inputs" / "object_01.png").is_file()
 
-    assert run_dir.name.endswith("_gemini_object_NumberTales-57") and meta["status"] == "ok"
+    assert run_dir.name.endswith("_mixed_object_NumberTales-57") and meta["status"] == "ok"
     (subject,) = meta["subjects"]
     assert subject["shape"]["kind"] == "object" and subject["shape"]["label"] == f"物品化「{ORCA}」"
     assert subject["shape"]["dimensions"] is None and subject["shape"]["face"]["mode"] == "none"

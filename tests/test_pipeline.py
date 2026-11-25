@@ -133,13 +133,13 @@ def test_quick_run_leaves_three_logs_and_images():
                           generate=fake)
         assert code == 0
         (run_dir,) = Path(tmp).iterdir()
-        assert "_gemini_mode08_NumberTales-57" in run_dir.name
+        assert "_mixed_mode08_NumberTales-57" in run_dir.name
         names = sorted(p.name for p in run_dir.iterdir())
         # JPEG 実体は拡張子を .jpg に直して保存する
         assert names == ["mode08_NumberTales-57_01.jpg", "mode08_NumberTales-57_02.jpg",
                          "notes.md", "prompt.txt", "run_meta.json"]
         meta = json.loads((run_dir / "run_meta.json").read_text(encoding="utf-8"))
-        assert meta["status"] == "ok" and meta["model"] == "fake-model" and meta["service"] == "gemini"
+        assert meta["status"] == "ok" and meta["model"] == "fake-model" and meta["service"] == "mixed"
         (subject,) = meta["subjects"]
         assert subject["character"]["identity"] == "57" and subject["ai_training_gate"]["allowed"] is True
         assert subject["shape"]["mode"] == 8 and meta["revisions"] == ["顔を大きく", "尾を 7 本に"]
@@ -490,7 +490,7 @@ def test_joint_run_inspects_each_character_then_draws_them_together():
         assert code == 0, out
         assert "識別記号の取り違え" in out
         (run_dir,) = Path(tmp).iterdir()
-        assert run_dir.name.endswith("_gemini_joint_NumberTales-85_NumberTales-73")
+        assert run_dir.name.endswith("_mixed_joint_NumberTales-85_NumberTales-73")
         for index, slug in enumerate(("NumberTales-85", "NumberTales-73"), start=1):
             root = run_dir / f"char_{slug}_{index:02d}"
             assert (root / "stage3_rough" / "rough_02.png").is_file()   # 1 体あたり 2 枚

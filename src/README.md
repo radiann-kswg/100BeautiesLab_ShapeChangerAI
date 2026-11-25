@@ -239,7 +239,7 @@ PowerShell で `python` が Microsoft Store のエイリアスに当たって起
 | `--images` | 役割を付けた入力画像（上の「入力画像」）。JSON の配列か、それを書いた `.json` ファイル |
 | `--no-refs` | 公式画像を添付しない（Stage 2 の観察もできなくなる） |
 | `--iterate-from` / `--revisions` | 改稿の起点（実行フォルダー名か `outputs/` の中の画像）と、変える点（`;` 区切り） |
-| `--provider` | 画像モデルの提供元。`gemini`（既定）/ `openai` / `mixed`（GeneratorsAI の分担にそろえ、ラフ・作り直し・清書は Gemini、Stage 4 の部分修正と加筆の起点の編集（`--quick` の改稿）は GPT Image。GPT Image が失敗したら Gemini で直す）。Stage 4 の `analysis_log.json` には、修正に使ったモデルを `model` として残す |
+| `--provider` | 画像モデルの提供元。`mixed`（既定）/ `gemini` / `openai`。`mixed` は GeneratorsAI の分担にそろえ、ラフ・作り直し・清書は Gemini、Stage 4 の部分修正と加筆の起点の編集（`--quick` の改稿）は GPT Image。GPT Image が失敗したら Gemini で直す。Stage 4 の `analysis_log.json` には、修正に使ったモデルを `model` として残す |
 | `--count` / `--rough-count` | 完成画像の枚数（1〜4）/ ラフの枚数（1〜5） |
 | `--quick` | 検査なしで 1 回だけ生成する。加筆の起点があれば、その画像の編集 1 回になる。`--joint` では加筆の起点があるときだけ使える |
 | `--skip-canva` | Canva 仕上げを省く |
@@ -249,7 +249,7 @@ PowerShell で `python` が Microsoft Store のエイリアスに当たって起
 
 `.env`（[.env.example](../.env.example)）から読む。
 
-- 画像モデル: `GEMINI_API_KEY` と `GEMINI_IMAGE_MODEL`（未設定なら `GEMINI_REFERENCE_MODEL`）、`OPENAI_API_KEY` と `OPENAI_IMAGE_MODEL`。
+- 画像モデル: `GEMINI_API_KEY` と `GEMINI_IMAGE_MODEL`（未設定なら `GEMINI_REFERENCE_MODEL`）、`OPENAI_API_KEY` と `OPENAI_IMAGE_MODEL`。既定の `mixed` は両方のキーを使う。
 - 検査: `OPENAI_API_KEY` と `GPT_MODEL`（既定 `gpt-4o`）。
 - Canva: `SHAPECHANGE_CANVA_ACCESS_TOKEN`（取得と更新は下の「Canva の連携」）。GeneratorsAI の `CANVA_ACCESS_TOKEN` は読まない。Canva のリフレッシュトークンは使うたびに入れ替わるので、連携を共有すると片方が失効する。
 

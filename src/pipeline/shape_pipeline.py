@@ -276,7 +276,7 @@ def build_parser() -> argparse.ArgumentParser:
     picture.add_argument("--no-refs", action="store_true", help="公式画像を参照に添付しない")
 
     run = parser.add_argument_group("実行")
-    run.add_argument("--provider", choices=PROVIDERS, default="gemini")
+    run.add_argument("--provider", choices=PROVIDERS, default="mixed")
     run.add_argument("--count", type=int, default=1, help="完成画像の枚数（1〜4）")
     run.add_argument("--rough-count", type=int, help="Stage 3 のラフの枚数（1〜5。既定は単体 3、合同は 1 体あたり 2）")
     run.add_argument("--iterate-from", default="", metavar="実行フォルダー|画像",
