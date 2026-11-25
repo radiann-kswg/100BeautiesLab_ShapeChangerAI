@@ -296,6 +296,38 @@ def test_connector_turns_parts_and_subjects_into_arguments():
                                                  {"id": "63", "mode": 4}]
 
 
+def test_rereview_findings_on_scene_tails_joint_sizes_mixed_rules_and_subject_values():
+    # PR #19 の再レビュー: 場面で尾を手がかりに選ばなければ、尾の配置を自動で足さない
+    hidden = _preview(["--badge", "26", "--object", "ベッド", "--composition", "scene", "--scene", "家具に一部が隠れている",
+                       "--cues", "face,palette"])["subjects"][0]["prompt"]
+    assert "[尾の配置]" not in hidden
+    shown = _preview(["--badge", "26", "--object", "ベッド", "--composition", "scene", "--scene", "家具に一部が隠れている",
+                      "--cues", "face,tail"])["subjects"][0]["prompt"]
+    assert "[尾の配置]" in shown
+
+    # 合同の場面の清書は、形状の寸法を比率だけにする。混在のときは、衣装と素材の決まりを子ごとに分ける
+    joint = _preview(["--joint", "26:ベッド,63:4", "--composition", "scene", "--scene", "カードの山に同じ大きさで混ぜる"])
+    prompt = joint["joint_preview"]["prompt"]
+    assert "絵の中での大きさは [場面] に従う" in prompt and "cm）" not in prompt.split("Mode 04")[1].split("=====")[0]
+    assert "形状の子は衣装を着たまま形状の面に沿わせ、物になった子は衣装を色と柄として物の表面に移す" in prompt
+    assert "- 痛み・損傷・流血・破れた衣装の表現は入れない。衣装は着たまま形状の面に沿わせる。" not in prompt
+    showcase = _preview(["--joint", "26:4,63:4"])["joint_preview"]["prompt"]
+    assert "cm）" in showcase                                    # 並べる構図では、これまでどおり cm も書く
+
+    # --subjects の値も CLI と同じ選択肢で確かめ、トレースバックでなく指定の誤りとして返す
+    for item, expected in (({"arms": "extend"}, "arms は"), ({"mode": 99}, "mode は 0〜"), ({"parts": "肘掛け"}, "parts は")):
+        bad = json.dumps([{"id": "26", "mode": 4, **item}, {"id": "63", "mode": 4}], ensure_ascii=False)
+        code, _, err = _run(["--subjects", bad, "--dry-run"])
+        assert code == 2 and expected in err, (item, err[-200:])
+
+    # --subjects をファイルで渡しても、記録する argv には読み込んだ中身を残す（改稿でファイルを読み直さない）
+    with tempfile.TemporaryDirectory() as tmp:
+        file = Path(tmp) / "subjects.json"
+        file.write_text('[{"id": "26", "object": "ベッド"}, {"id": "63", "mode": 4}]', encoding="utf-8")
+        plan = shape_pipeline.build_plan(shape_pipeline.parse_args(["--subjects", str(file)]), ["--subjects", str(file)])
+    assert plan.argv == ['--subjects=[{"id": "26", "object": "ベッド"}, {"id": "63", "mode": 4}]']
+
+
 # ── 自然文 ──────────────────────────────────────────────────────────
 
 

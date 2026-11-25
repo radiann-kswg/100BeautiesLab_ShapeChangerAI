@@ -424,6 +424,18 @@ def joint_subjects(joint: str, states: str, subjects: str) -> list[dict[str, Any
         has_mode = isinstance(item.get("mode"), int) and not isinstance(item.get("mode"), bool)
         if not str(item.get("id") or "").strip() or has_mode == bool(str(item.get("object") or "").strip()):
             raise ValueError(f"合同の {number} 体目には、id と、mode（形状番号）か object（物の名前）のどちらか一方が必要です。")
+        # JSON 経由でも、CLI の choices と同じ値だけを通す（知らない値はプロンプトを組む途中で KeyError になる）
+        if has_mode and not 0 <= item["mode"] < MODE_COUNT:
+            raise ValueError(f"合同の {number} 体目の mode は 0〜{MODE_COUNT - 1} で指定してください: {item['mode']}")
+        for key, choices in (("face", FACE_CHOICES), ("arms", LIMB_CHOICES), ("legs", LIMB_CHOICES),
+                             ("appendages", APPENDAGE_CHOICES)):
+            if item.get(key) not in (None, "", *choices):
+                raise ValueError(f"合同の {number} 体目の {key} は {' / '.join(choices)} のいずれかです: {item[key]}")
+        for key in ("id", "object", "state", "expression", "tail_layout"):
+            if not isinstance(item.get(key, ""), (str, int)) or isinstance(item.get(key), bool):
+                raise ValueError(f"合同の {number} 体目の {key} は文字列で指定してください。")
+        if not isinstance(item.get("parts") or {}, dict):
+            raise ValueError(f'合同の {number} 体目の parts は {{"arms": "肘掛け"}} の形で指定してください。')
     return items
 
 
@@ -620,7 +632,13 @@ def build_plan(args: argparse.Namespace, argv: list[str] | None = None, *,
                                     build=build))
     except (dataset.CharacterLookupError, ShapeSourceError, FileNotFoundError, ValueError) as err:
         raise PipelineInputError(str(err)) from err
-    return Plan(args=args, argv=list(argv or []), source=source, subjects=subjects, shared_references=shared,
+    argv = list(argv or [])
+    if args.subjects and not args.subjects.strip().startswith("["):
+        # 改稿は記録した argv を使い回すので、ファイルの名前ではなく読み込んだ中身を残す（あとで編集・削除されても変わらない）
+        argv = [arg for index, arg in enumerate(argv) if not (
+            arg.startswith("--subjects=") or arg == "--subjects" or (index and argv[index - 1] == "--subjects"))]
+        argv.append("--subjects=" + json.dumps(args.subject_list, ensure_ascii=False))
+    return Plan(args=args, argv=argv, source=source, subjects=subjects, shared_references=shared,
                 revisions=revisions, output_base=output_base, retry_of=retry_of, images=images,
                 observations=observations if isinstance(observations, dict) else {})
 

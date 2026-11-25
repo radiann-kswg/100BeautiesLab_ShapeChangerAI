@@ -377,8 +377,8 @@ def _tail_block(character: dict[str, Any], spec: dict[str, Any]) -> list[str]:
                 f"- {spec['tail_layout']}",
                 f"- 設定の {count} 本を、この配置どおりに、先端まで 1 本ずつ数えられるように描く。房をまとめたり増やしたりしない。",
                 f"Place the {count} tails exactly as described above, each tip visible and countable."]
-    if not objects.is_object(spec):
-        return []
+    if not objects.is_object(spec) or (cue_rules.is_scene(spec) and not cue_rules.has(spec, "tail")):
+        return []           # 場面に溶け込む構図で尾を手がかりに選ばなければ、尾は隠れてよい（検査と同じ）
     return ["[尾の配置]",
             "- 尾の構造（房ごとの本数）を、物のどの面から何本出すかに置き換えて描く。房をまとめたり増やしたりせず、"
             f"合計 {count} 本の先端を全部見せる。",
@@ -453,7 +453,7 @@ def _reference_block(references: list[dict[str, Any]] | None, has_revisions: boo
 
 
 def _closing_blocks(references: list[dict[str, Any]] | None, scene: str, style: str, extra: str,
-                    revisions: list[str] | None, avoid: list[str], is_object: bool = False,
+                    revisions: list[str] | None, avoid: list[str], is_object: bool | str = False,
                     expression: str = "") -> list[list[str]]:
     """場面・追加の指定・変更点と [表現の約束]。``expression`` は表情の行の置き換え（空なら「穏やかか楽しげ」）。"""
     face = f"表情は{expression}。" if expression else "表情は穏やかか楽しげにする。"
@@ -466,7 +466,13 @@ def _closing_blocks(references: list[dict[str, Any]] | None, scene: str, style: 
         blocks.append(["[前回からの変更点]"] + [f"- {item}" for item in revisions])
     rules = [
         "[表現の約束]",
-        *([
+        *([       # 合同で形状と物品化を混ぜたときは、衣装と素材の決まりをそれぞれの子に限る
+            "- 全年齢向け。形状変化と物品化は玩具や雑貨のようにコミカルで柔らかく描き、顔を描く場合の" + face,
+            "- 痛み・損傷・流血・破れた衣装の表現は入れない。形状の子は衣装を着たまま形状の面に沿わせ、"
+            "物になった子は衣装を色と柄として物の表面に移す。",
+            "- 形状の子の表面は元の肌・髪・衣装の色と質感で構成し、物になった子の素材感はその物らしく描く。"
+            "どちらも配色と模様は元の髪・肌・衣装から取り、無関係な色や模様を足さない。",
+        ] if is_object == "mixed" else [
             "- 全年齢向け。物品化は玩具や雑貨のようにコミカルで柔らかく描き、顔を描く場合の" + face,
             "- 痛み・損傷・流血・破れた衣装の表現は入れない。衣装は、色と柄として物の表面に移す。",
             "- 素材感はその物らしく描き（ビニール、布、陶器、木など）、配色と模様は元の髪・肌・衣装から取る。無関係な色や模様を足さない。",
@@ -574,7 +580,10 @@ def build_joint_prompt(
                        _object_block(spec, [ref for ref in references or []
                                             if ref.get("owner") == character["name_ja"]])]
         else:
-            blocks += [_character_block(character), state_lines(character), _keep_block(character), _shape_block(spec)]
+            # 1 体ずつの仕様はラフ用に showcase。合同の場面では、清書の寸法を比率だけにする（cm と場面がぶつからない）
+            shape_spec = {**spec, "composition": "scene"} if composition == "scene" else spec
+            blocks += [_character_block(character), state_lines(character), _keep_block(character),
+                       _shape_block(shape_spec)]
         blocks += [_tail_block(character, spec), _expression_block(spec)]
         if observation:
             blocks.append(observation.split("\n"))
@@ -601,7 +610,8 @@ def build_joint_prompt(
             sizes + "床に淡い接地影を付ける。",
             "All figures at the same scale on the same floor without overlapping, seen from a three-quarter front view.",
         ])
-    blocks += _closing_blocks(references, scene, style, extra, revisions, _unique(avoid), is_object=kinds == {True},
+    blocks += _closing_blocks(references, scene, style, extra, revisions, _unique(avoid),
+                              is_object=True if kinds == {True} else "mixed" if len(kinds) > 1 else False,
                               expression=_JOINT_EXPRESSION if any(spec.get("expression") for _, spec, _ in subjects)
                               else "")
     return _join(blocks)
