@@ -62,7 +62,7 @@ from .prompt_builder import ITERATE_ROLE, LAYOUT_ASPECT, LAYOUTS, build_joint_pr
 
 PROVIDERS = ("gemini", "openai", "mixed")
 #: 合同の --subjects で、キャラクターごとに指定できる項目。
-SUBJECT_KEYS = ("id", "mode", "object", "state", "face", "arms", "legs", "appendages", "parts", "expression",
+SUBJECT_KEYS = ("id", "mode", "object", "form", "state", "face", "arms", "legs", "appendages", "parts", "expression",
                 "tail_layout")
 Generator = Callable[..., GenerationResult]
 #: ステージ完了の通知。(ステージ名, 画像パス, 実行フォルダー) を受け取る。
@@ -214,7 +214,9 @@ def build_parser() -> argparse.ArgumentParser:
                                      "番号と作品内の識別子（2-alt, Mouse）も使える")
     who.add_argument("--name", help="名前の一部（例: スフィリア）")
     who.add_argument("--work", help="作品キー（例: NumberTales, SinisterChangingGirls）")
-    who.add_argument("--form", choices=dataset.FORMS, help="変形前の形態（形態を持つ作品のみ。既定 humanoid）")
+    who.add_argument("--form", choices=dataset.FORMS,
+                     help="変形前の形態（形態を持つ作品のみ。既定 humanoid）。合同では全員の既定になり、"
+                          "--subjects の form がキャラクターごとに優先する（形態を持たない作品の子には効かない）")
     who.add_argument("--height-cm", type=float, help="身長（cm）を上書きする。DB に身長が無いキャラクター向け")
     who.add_argument("--state", default="", help="変形前の姿の状態。DB の状態名（afterChanged, beasted など。--dry-run に一覧）か、"
                                                  "体型と着用物を変える自由な文")
@@ -226,7 +228,7 @@ def build_parser() -> argparse.ArgumentParser:
     who.add_argument("--subjects", default="", metavar="JSON|FILE",
                      help="合同の指定を、キャラクターごとの JSON の配列（か、それを書いた .json）で渡す: "
                           '[{"id": "26", "object": "ベッド", "parts": {"arms": "枕"}, "expression": "…", '
-                          '"tail_layout": "…", "face": "keep", "state": "…"}, {"id": "63", "mode": 4}]。'
+                          '"tail_layout": "…", "face": "keep", "state": "…"}, {"id": "42", "mode": 0, "form": "corefolder"}]。'
                           f"使える項目: {', '.join(SUBJECT_KEYS)}")
     who.add_argument("--natural", metavar="依頼文", help="自然文の依頼からキャラクターと形状を読み取る")
 
@@ -450,12 +452,27 @@ def joint_subjects(joint: str, states: str, subjects: str) -> list[dict[str, Any
                              ("appendages", APPENDAGE_CHOICES)):
             if item.get(key) not in (None, "", *choices):
                 raise ValueError(f"合同の {number} 体目の {key} は {' / '.join(choices)} のいずれかです: {item[key]}")
+        if item.get("form") not in (None, "", *dataset.FORMS):
+            raise ValueError(f"合同の {number} 体目の form は {' / '.join(dataset.FORMS)} のいずれかです: {item['form']}")
         for key in ("id", "object", "state", "expression", "tail_layout"):
             if not isinstance(item.get(key, ""), (str, int)) or isinstance(item.get(key), bool):
                 raise ValueError(f"合同の {number} 体目の {key} は文字列で指定してください。")
         if not isinstance(item.get("parts") or {}, dict):
             raise ValueError(f'合同の {number} 体目の parts は {{"arms": "肘掛け"}} の形で指定してください。')
     return items
+
+
+def _subject_form(record: dict[str, Any], entry: dict[str, Any], common: str | None, joint: bool) -> str | None:
+    """1 体ぶんの形態。合同では、キャラクターごとの form を全員共通の --form より優先する。
+
+    全員共通の --form は、形態を持たない作品のキャラクター（ほかの作品の子など）には当てない。
+    キャラクターごとに指定した form は、その子に形態が無ければ誤りとして返す。
+    """
+    if entry.get("form"):
+        return entry["form"]
+    if joint and common and not ((record.get("ai_hints") or {}).get("forms")):
+        return None
+    return common
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -612,7 +629,8 @@ def build_plan(args: argparse.Namespace, argv: list[str] | None = None, *,
 
         subjects: list[Subject] = []
         for number, (record, entry) in enumerate(targets, start=1):
-            character = dataset.summarize_character(record, args.form, state=entry.get("state") or "",
+            character = dataset.summarize_character(record, _subject_form(record, entry, args.form, joint),
+                                                    state=entry.get("state") or "",
                                                     costume=args.costume)
             if args.height_cm and not joint:
                 character.update(height_cm=args.height_cm, height_note="実行時の指定")
@@ -951,6 +969,9 @@ def describe_plan(plan: Plan) -> dict[str, Any]:
                       "cues": subject.spec["cues"], "cue_note": subject.spec["cue_note"],
                       "parts": subject.spec.get("parts") or {}, "tail_layout": subject.spec.get("tail_layout") or "",
                       "expression": subject.spec.get("expression") or "",
+                      "form": subject.character["form"],
+                      "selectable_forms": [form for form in dataset.FORMS
+                                           if form in ((subject.record.get("ai_hints") or {}).get("forms") or {})],
                       "state": subject.character["state"] or subject.character["state_note"] or "既定",
                       "costume": subject.character["costume"] or subject.character["costume_note"] or "usual",
                       "selectable_states": subject.character["states"],

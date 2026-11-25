@@ -39,6 +39,28 @@
 
 Stage 4 と Stage 5 の検査では、尾の先端・体数・絵の中の数字を「設定を知らせない別の呼び出し」で位置つきで挙げさせ、設定との照合をコードで行う。尾は、髪の房・リボン・物の房飾りと分けて数えさせる。同じ数字が 2 か所以上にあれば「番号: 〜」として指摘する（場面に溶け込む構図では、場面の物の数字があるので数えない）。数え方には 1〜2 本の誤差がある。検査に失敗したラフは未検査と記録して通す。1 体の完成画像の検査か数えが失敗したとき（Vision が回答を断ったときを含む）は、「未確認: 〜」の指摘を残して `ok_with_issues` で返す。検査か数えが失敗した清書は判定できないものとして扱い、それをきっかけにやり直さず、やり直しの絵がそうなったときは最初の清書を残す（数えられなかった分だけ指摘が少なく見えるため）。
 
+## 形態の指定
+
+ナンバーテールズのように、ひとりのキャラクターが複数の形態（ヒューマノイド姿 `humanoid`／コアフォルダ姿 `corefolder`）を持つ作品では、変形前の形態を選べる。GeneratorsAI の `form`・`forms` と同じ扱い。省くと `humanoid`。
+
+| 指定の場所 | CLI | コネクタ |
+| --- | --- | --- |
+| 単体 | `--form corefolder` | `shapechange_generate_character` の `form` |
+| 合同の全員 | `--form corefolder`（全員の既定） | `shapechange_generate_joint` の `form` |
+| 合同の 1 体ずつ | `--subjects` の項目の `form`（全員の既定より優先） | `subjects[].form` |
+| 自然文 | 「コアフォルダ姿の 42」「2 人ともコアフォルダ姿で」を 1 体ずつ読み取る | `shapechange_generate_from_natural` |
+| 改稿 | — | `shapechange_iterate` の `form`（合同は `subjects[].form` に `index` を添える） |
+
+```sh
+python -m src.pipeline.shape_pipeline --subjects '[{"id": "58", "mode": 0, "form": "corefolder"}, {"id": "42", "mode": 0, "form": "corefolder"}]' --dry-run
+python -m src.pipeline.shape_pipeline --joint 58:0,42:0 --form corefolder --dry-run
+```
+
+- 形態を選ぶと、外見の要約（`ai_hints.forms.<形態>`）・公式の参照画像・観察と検査が、その形態のものになる。
+- 合同の全員の既定（`--form`）は、形態を持たない作品の子には当てない。1 体ずつの `form` は、その子に形態のデータが無ければ誤りとして返す。自然文で読み取った形態も、形態を持つ子にだけ当てる。
+- 選べる形態は、コネクタの `shapechange_list_characters`（`forms`）と `dry_run`（`subjects[].form`・`selectable_forms`）に出る。
+- 短い `--joint` は形態を運べないので、1 体ずつ形態を変えるときは `--subjects` に書く（コネクタは自動で切り替える）。
+
 ## 状態と衣装の指定
 
 変形前の姿の状態と衣装を選べる（CLI は `--state`・`--costume`、合同は `--states`。コネクタは `state`・`costume`、合同は `subjects[].state`）。
@@ -138,7 +160,7 @@ python -m src.pipeline.shape_pipeline --badge 57 --object "花瓶" --face none -
 python -m src.pipeline.shape_pipeline --subjects '[{"id": "26", "object": "ベッド", "tail_layout": "ヘッドボードの左右から 3 本ずつ"}, {"id": "63", "object": "ソファ", "parts": {"arms": "肘掛け"}, "expression": "余裕のある温かい微笑み"}]' --composition scene --scene "寝室。ベッドの足元にソファを置く" --dry-run
 ```
 
-- `--subjects` の各項目に使えるのは `id`・`mode` か `object`・`state`・`face`・`arms`・`legs`・`appendages`・`parts`・`expression`・`tail_layout`。`--arms`・`--legs`・`--appendages` は全員の既定になり、項目に書いた値が優先する。
+- `--subjects` の各項目に使えるのは `id`・`mode` か `object`・`form`・`state`・`face`・`arms`・`legs`・`appendages`・`parts`・`expression`・`tail_layout`。`--arms`・`--legs`・`--appendages` は全員の既定になり、項目に書いた値が優先する。
 - 変形先の参考画像（役割 `object`）は、`subject` に何体目かを書いて、1 体につき 1 枚まで渡せる。その子のラフ・検査と、全員の清書に渡す。ほかの入力画像は、これまでどおり清書だけで使う。
 - `--composition scene` も使える。置き方とキャラクターどうしの関係は `--scene` に書く。1 体ずつのラフは場面なしで描き、場面に置くのは全員の清書だけ。`--cues`・`--cue-note` は、合同ではまだ使えない。
 
@@ -222,7 +244,7 @@ PowerShell で `python` が Microsoft Store のエイリアスに当たって起
 | `--badge` / `--name` / `--work` | キャラクターの指定。`--badge` は CreationsDB のバッジ（`57`, `2B`, `EZ1`, `ENE`）。作品コード付き（`NTS-57`, `SAR-EZ1`）なら `--work` は要らない。番号と作品内の識別子（`2-alt`, `Mouse`）も使える。`--name` は名前の一部。バッジは `--list-characters` の 2 列目に出る |
 | `--joint` / `--subjects` | `ID:形状番号` か `ID:物の名前` を 2〜4 件（例 `85:0,73:3` / `26:ベッド,63:4`）。ID はバッジ・番号・名前の一部。キャラクターごとの細かい指定は `--subjects` の JSON（上の「合同」） |
 | `--natural` | 自然文の依頼。複数に読める形状語は代表の形状に決め打ちする（表は `pipeline/natural_parser.py`） |
-| `--form` | 変形前の形態（`humanoid` / `corefolder`。形態を持つ作品のみ） |
+| `--form` | 変形前の形態（`humanoid` / `corefolder`。形態を持つ作品のみ）。合同では全員の既定（上の「形態の指定」） |
 | `--state` / `--costume` / `--states` | 変形前の姿の状態と衣装（上の「状態と衣装の指定」）。`--states` は `--joint` の各キャラクターの状態を `;` 区切りで並べる |
 | `--mode` | 形状番号 0〜15 |
 | `--object` / `--face` / `--part` | 物品化（上の「物品化」）。`--mode` の代わりに変形先の物の名前を渡す。`--face` は顔を残すか（`keep` / `none`）。`--part 部位=物の部分` は体の部位を物の部分に当てる |
@@ -313,7 +335,7 @@ Claude Desktop などに登録する例（パスは環境に合わせる）:
 | --- | --- |
 | `shapechange_generate_character` / `shapechange_generate_joint` | 単体・合同の生成。ジョブを登録して `job_id` を返す。`images` で入力画像を渡せる。`mode` の代わりに `object`（と `face`・`parts`）を渡すと物品化になる（合同は `subjects` の項目ごと）。`expression`・`tail_layout` も渡せる。`composition`（`scene` で場面に溶け込ませる）は単体と合同、`cues`・`cue_note`（見分ける手がかり）は単体だけ |
 | `shapechange_generate_from_natural` | 自然文の依頼から生成。物品化・部位の割り当て・表情・尾の配置も読み取る。読み取り結果は結果の `interpretation` に入る。入力画像は渡せない |
-| `shapechange_iterate` | 以前の実行と同じ指定で、その完成画像を起点に改稿する。変える点は `revisions`、赤入れの画像（`images` の `markup`）、描き方の指定の上書きで伝える。上書きできるのは `arms`・`legs`・`appendages`・`face`・`parts`・`tail_layout`・`expression`・`cues`・`cue_note`・`extra`・`scene`・`style`・`composition`・`state`・`costume`（合同は `subjects` に `index` を添えてキャラクターごと）。省くと前回の値を引き継ぎ、渡すと入れ替え、空（`""`・`[]`・`{}`）で消す。キャラクター・形状・物・`layout` は変えられない。上書きは `dry_run` と `run_meta.json` の `overrides` に「前回 → 今回」で出る。`quick` は起点の画像の編集 1 回だけ |
+| `shapechange_iterate` | 以前の実行と同じ指定で、その完成画像を起点に改稿する。変える点は `revisions`、赤入れの画像（`images` の `markup`）、描き方の指定の上書きで伝える。上書きできるのは `arms`・`legs`・`appendages`・`face`・`parts`・`tail_layout`・`expression`・`cues`・`cue_note`・`extra`・`scene`・`style`・`composition`・`form`・`state`・`costume`（合同は `subjects` に `index` を添えてキャラクターごと）。省くと前回の値を引き継ぎ、渡すと入れ替え、空（`""`・`[]`・`{}`）で消す。キャラクター・形状・物・`layout` は変えられない。上書きは `dry_run` と `run_meta.json` の `overrides` に「前回 → 今回」で出る。`quick` は起点の画像の編集 1 回だけ |
 | `shapechange_create_upload_slot` | 入力画像 1 枚の受け取り口。署名付き PUT URL（15 分有効）と `object_key` を返す |
 | `shapechange_job_status` | 進捗と完成画像のリンク。`awaiting_confirmation` なら利用者に確認する |
 | `shapechange_answer_reference_warning` | Stage 2 の観察失敗に対する続行／中止の回答（無回答は 30 分で中止） |
