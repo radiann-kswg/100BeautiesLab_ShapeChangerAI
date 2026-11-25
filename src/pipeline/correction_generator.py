@@ -252,11 +252,16 @@ def _inspection_prompt(character: dict[str, Any], spec: dict[str, Any], layout: 
     return "\n\n".join(part for part in parts if part)
 
 
-def inspect_joint_mixing(image: Path, characters: list[dict[str, Any]], vision: Vision) -> dict[str, Any]:
+def inspect_joint_mixing(image: Path, characters: list[dict[str, Any]], vision: Vision,
+                         basis: list[Path] | None = None) -> dict[str, Any]:
     """合同の完成画像で、体数が合っているか、識別記号が持ち主以外のキャラクターに描かれていないかを見る。
 
+    ``basis`` は各キャラクターの検査を通ったラフ（``characters`` と同じ順）。渡すと、それを配色の基準にして、
+    ほかのキャラクターの色が混ざっていないかも見る（2026-11-25 の寝室で、63 の背もたれの髪色が 26 のピンクに
+    寄ったが、識別記号だけの検査では拾えなかった。GeneratorsAI の合同の検査と同じ観点）。
     見つけた取り違えと検査状態を返す。直しはしない（記録して、依頼者に見せる）。
     """
+    basis = basis or []
     listed = "\n".join(
         f"- {character['name_ja']}: " + (" / ".join(character["appearance_details"]) or "（文字の設定資料なし）")
         for character in characters
@@ -269,10 +274,17 @@ def inspect_joint_mixing(image: Path, characters: list[dict[str, Any]], vision: 
         "mixed に「<描かれている側の名前> に <持ち主の名前> の <記号>」の形で入れる。\n"
         f"- 描かれているキャラクターが {len(characters)} 体でなければ、mixed に「体数: <何体いるか>。{len(characters)} 体を描く」と入れる。\n"
         "- 設定のうえで両方が持つ特徴（同じ種族の耳、同じ色の髪など）は入れない。形状変化による輪郭の違いも入れない。\n"
-        '次の JSON だけを返してください（日本語の短い文。問題が無ければ空配列）: {"mixed": []}'
+        + ("- 2 枚目以降は、各キャラクターの検査を通ったラフ（配色の基準）。1 枚目の検査対象で、あるキャラクターの"
+           "髪・肌・瞳・耳・尾・衣装の色が、そのキャラクター自身のラフとは別の色相になっていて、ほかのキャラクターの色に"
+           "寄っていれば（例: 橙の髪がピンク）、mixed に「配色: <名前> の <部位> が <検査対象での色>（基準は <色>）」と入れる。\n"
+           "- 配色の指摘に入れないもの: 明るさや彩度だけの差、陰影・照明・場面の光の差、素材感の違い、形や構図の違い、"
+           "隠れて見えない部位。\n" if basis else "")
+        + '次の JSON だけを返してください（日本語の短い文。問題が無ければ空配列）: {"mixed": []}'
     )
+    images = [("検査対象の完成画像", image)] + [
+        (f"配色の基準: {character['name_ja']}（検査を通ったラフ）", path) for character, path in zip(characters, basis)]
     try:
-        raw = vision(prompt, [("検査対象の完成画像", image)])
+        raw = vision(prompt, images)
     except ProviderError as err:
         print(f"[WARN] Stage 5: {image.name} の取り違えの検査に失敗しました: {err}")
         return {"mixed": [], "skipped": True, "error": str(err)}

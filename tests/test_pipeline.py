@@ -446,7 +446,10 @@ def test_joint_run_inspects_each_character_then_draws_them_together():
     assert "持ち主のキャラクターにだけ描きます" in prompt
     assert meta["stages"]["stage5"]["mixing"] == {
         "joint_01.png": {"mixed": ["73(ナトミ) に 85(ハッコ) の番号"], "skipped": False}}
-    assert vision.seen[-1]["labels"] == ["検査対象の完成画像"] and "85(ハッコ)" in vision.seen[-1]["text"]
+    # 各キャラクターの検査を通ったラフを配色の基準として添え、色の混ざりも見る（2026-11-25 の 26 と 63 の寝室）
+    assert vision.seen[-1]["labels"] == ["検査対象の完成画像", "配色の基準: 85(ハッコ)（検査を通ったラフ）",
+                                         "配色の基準: 73(ナトミ)（検査を通ったラフ）"]
+    assert "85(ハッコ)" in vision.seen[-1]["text"] and "「配色: <名前> の <部位>" in vision.seen[-1]["text"]
     for expected in ("1 体目: 85(ハッコ)", "2 体目: 73(ナトミ)", "Mode 00 立方体", "Mode 03 膨体", "公園の芝生", "同じ縮尺"):
         assert expected in prompt, expected
     # 数字でない値は物の名前として読む（#13）。「:」が無い・1 体だけ・途中経過は受け付けない

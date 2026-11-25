@@ -844,7 +844,8 @@ def execute(
                         "canva": _relative(stage5["canva"], run_dir), "notes": stage5["notes"]}
     if plan.joint:      # 1 体ずつの検査（Stage 4）では見つけられない、キャラクターどうしの取り違えを見る
         characters = [subject.character for subject in plan.subjects]
-        mixing = {image.name: inspect_joint_mixing(image, characters, vision) for image in stage5["synth"]}
+        basis = [images[0] for _, _, images, _ in best]          # 配色の基準（各キャラクターの検査を通ったラフ）
+        mixing = {image.name: inspect_joint_mixing(image, characters, vision, basis) for image in stage5["synth"]}
         for name, inspection in mixing.items():
             if inspection["mixed"]:
                 print(f"[WARN] Stage 5: {name} で識別記号の取り違えが見つかりました: "
