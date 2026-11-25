@@ -106,7 +106,7 @@ def test_scene_and_cues_are_limited_to_one_finished_figure():
 
 def test_inspection_reads_the_same_cues_and_allows_overlap_in_a_scene():
     vision = _fake_vision([_OK])
-    vision.measurements = [{"tail_tips": [{}] * 0, "figure_count": 4}]      # 周りのカードまで数え、尾は面の絵柄
+    vision.measurements = [{"tail_tips": [{}] * 0, "figure_count": 4, "numbers": []}]      # 周りのカードまで数え、尾は面の絵柄
     with tempfile.TemporaryDirectory() as tmp:
         code, out, _ = _run(["--badge", "58", "--mode", "14", "--composition", "scene", "--scene", CARDS,
                              "--cues", "face,palette", "--rough-count", "1", "--skip-canva", "--out", tmp],

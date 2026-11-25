@@ -60,7 +60,7 @@ from .final_generator import JOINT_HEADER, SINGLE_HEADER, generate_finals, rough
 from .input_images import for_stage
 from .prompt_builder import ITERATE_ROLE, LAYOUT_ASPECT, LAYOUTS, build_joint_prompt, build_prompt
 
-PROVIDERS = ("gemini", "openai")
+PROVIDERS = ("gemini", "openai", "mixed")
 #: 合同の --subjects で、キャラクターごとに指定できる項目。
 SUBJECT_KEYS = ("id", "mode", "object", "state", "face", "arms", "legs", "appendages", "parts", "expression",
                 "tail_layout")
@@ -89,12 +89,30 @@ def _load_env() -> None:
     load_dotenv(env_file)
 
 
-def _provider(name: str) -> tuple[Generator, str]:
+def _with_fallback(primary: Generator, backup: Generator) -> Generator:
+    def generate(prompt: str, **kwargs: Any) -> GenerationResult:
+        try:
+            return primary(prompt, **kwargs)
+        except ProviderError as err:
+            print(f"[WARN] GPT Image での修正に失敗したため、Gemini で直します: {err}")
+            return backup(prompt, **kwargs)
+    return generate
+
+
+def _provider(name: str) -> tuple[Generator, Generator, str]:
+    """(描く生成器, ラフを起点に直す生成器, 記録するモデル名) を返す。
+
+    ``mixed`` は GeneratorsAI の分担にそろえる: ラフ・作り直し・清書は Gemini、Stage 4 の部分修正と
+    加筆の起点の編集（--quick の改稿）は GPT Image。GPT Image が失敗したら Gemini で直す。
+    """
+    from ..gemini import generate as gemini
+    if name == "gemini":
+        return gemini.generate_images, gemini.generate_images, gemini.resolve_model()
+    from ..openai import generate as openai
     if name == "openai":
-        from ..openai import generate as module
-    else:
-        from ..gemini import generate as module
-    return module.generate_images, module.resolve_model()
+        return openai.generate_images, openai.generate_images, openai.resolve_model()
+    return (gemini.generate_images, _with_fallback(openai.generate_images, gemini.generate_images),
+            f"{gemini.resolve_model()} + {openai.resolve_model()}（修正）")
 
 
 def _locate(raw: str, output_base: Path, flag: str = "--ref") -> Path:
@@ -258,7 +276,7 @@ def build_parser() -> argparse.ArgumentParser:
     picture.add_argument("--no-refs", action="store_true", help="公式画像を参照に添付しない")
 
     run = parser.add_argument_group("実行")
-    run.add_argument("--provider", choices=PROVIDERS, default="gemini")
+    run.add_argument("--provider", choices=PROVIDERS, default="mixed")
     run.add_argument("--count", type=int, default=1, help="完成画像の枚数（1〜4）")
     run.add_argument("--rough-count", type=int, help="Stage 3 のラフの枚数（1〜5。既定は単体 3、合同は 1 体あたり 2）")
     run.add_argument("--iterate-from", default="", metavar="実行フォルダー|画像",
@@ -682,7 +700,7 @@ def execute(
     続行可否を返す関数（既定は端末で尋ねる）。``on_stage`` は Stage 3・4 の完了通知。
     """
     args = plan.args
-    generator, model = (generate, "injected") if generate else _provider(args.provider)
+    generator, editor, model = (generate, generate, "injected") if generate else _provider(args.provider)
     if vision is None:
         from ..openai import vision as vision_module
         vision, vision_model = vision_module.ask_json, vision_module.resolve_model()
@@ -764,8 +782,8 @@ def execute(
             if plan.iteration:
                 prompt = QUICK_EDIT_HEADER + prompt
             (run_dir / "prompt.txt").write_text(prompt, encoding="utf-8")
-            result = generator(prompt, references=references, out_dir=run_dir,
-                               stem=stem, aspect=plan.aspect, count=args.count)
+            result = (editor if plan.iteration else generator)(prompt, references=references, out_dir=run_dir,
+                                                               stem=stem, aspect=plan.aspect, count=args.count)
             missing = args.count - len(result.files)
             return finish("partial" if missing > 0 else "ok", result.files,
                           [f"{missing} 枚が生成されませんでした。"] if missing > 0 else [],
@@ -797,7 +815,7 @@ def execute(
                 rough.files, compose=compose, character=subject.character, spec=subject.spec, layout=args.layout,
                 amount=args.amount, design=design, references=rough_references,
                 stage_dir=root / "stage4_correct", aspect=LAYOUT_ASPECT[args.layout],
-                generator=generator, vision=vision,
+                generator=generator, editor=editor, vision=vision,
             )
             notify("stage4", stage4["all"])
             best.append((subject, block, stage4["all"], compose))
@@ -840,7 +858,8 @@ def execute(
                 return None
             if final_issues(found):
                 print(f"[WARN] Stage 5: {image.name} の検査で指摘がありました: {' / '.join(final_issues(found))}")
-            return retry_issues(found)
+            # 数えられなかった絵は、数えられなかった分だけ指摘が少なく見える。判定できないものとして扱う
+            return None if found["unverified"] else retry_issues(found)
 
         print(f"[INFO] Stage 5: 完成画像を {args.count} 枚清書します。")
         stage5 = generate_finals(
@@ -1029,7 +1048,7 @@ def run(argv: list[str] | None = None, *, ask: Callable[..., dict[str, Any]] | N
         print(f"[INFO] {interpretation['note']}")
     for warning in _plan_warnings(plan):
         print(f"[WARN] {warning}")
-    model = "injected" if hooks.get("generate") else _provider(args.provider)[1]
+    model = "injected" if hooks.get("generate") else _provider(args.provider)[2]
     print(f"[INFO] {plan.label}（{args.layout} / {args.provider} / {model}）")
     if args.quick:
         print(f"[INFO] 単発生成（--quick）: {args.count} 枚" + ("（加筆の起点の編集）" if plan.iteration else ""))

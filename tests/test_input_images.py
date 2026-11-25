@@ -200,7 +200,7 @@ def test_each_stage_gets_only_the_images_for_its_role():
         with Image.open(run_dir / "inputs" / "composition_01.png") as gray:
             assert gray.mode == "L"
 
-    assert run_dir.name.endswith("_gemini_mode04_NumberTales-57_iter1") and meta["iteration"] == 1
+    assert run_dir.name.endswith("_mixed_mode04_NumberTales-57_iter1") and meta["iteration"] == 1
     assert inputs == ["base_01.png", "composition_01.png", "markup_01.png", "reference_01.jpg"]
     assert [(item["role"], item["provenance"], item["stages"]) for item in meta["input_images"]] == [
         ("reference", "own_photo", [3, 5]), ("composition", "own_work", [3]),
@@ -274,7 +274,7 @@ def test_quick_iteration_is_one_edit_that_reuses_the_earlier_observation():
 
 def test_joint_run_uses_input_images_only_for_the_final_picture():
     painter, vision = _Painter(), _fake_vision([_OK, _OK])
-    vision.measurements = [{"tail_tips": [{}] * 8, "figure_count": 1}, {"tail_tips": [{}] * 7, "figure_count": 1}]
+    vision.measurements = [{"tail_tips": [{}] * 8, "figure_count": 1, "numbers": []}, {"tail_tips": [{}] * 7, "figure_count": 1, "numbers": []}]
     with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp) / "in").mkdir()
         for name in ("base.png", "red.png"):
