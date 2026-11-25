@@ -195,7 +195,10 @@ def _fake_vision(inspections, observation=None):
                 raise observation
             return observation or {"observations": ["尾は 7 本に見える"], "unknowns": ["背面の模様"], "conflicts": []}
         if "見えているとおりに数えて" in text:      # 設定を知らせない計数。判定の直後に、同じラフについて呼ばれる
-            return vision.measurements.pop(0) if vision.measurements else {}
+            measured = vision.measurements.pop(0) if vision.measurements else {}
+            if isinstance(measured, Exception):
+                raise measured
+            return measured
         if '"mixed"' in text:                      # 合同の完成画像の、識別記号の取り違えの検査
             if isinstance(vision.mixing, Exception):
                 raise vision.mixing
@@ -320,6 +323,22 @@ def test_single_final_is_inspected_and_findings_are_recorded_without_redrawing()
     (found,) = meta["stages"]["stage5"]["inspection"].values()
     assert code == 0 and found["skipped"] is True and found["error"] == "vision down"
     assert "を検査できませんでした" in out
+    assert meta["status"] == "ok_with_issues" and found["missing"][0].startswith("未確認:")   # ok にはしない
+
+
+def test_final_whose_tails_could_not_be_counted_is_not_reported_as_ok():
+    # 2026-11-25 の 57 の真球で、Vision が尾を数えるのを断り、7 本に届かない完成画像が ok になった
+    generator, vision = _FakeGenerator(), _fake_vision([_OK, _OK, _OK])
+    vision.measurements = vision.measurements + [ProviderError("I'm sorry, I can't assist with that.")]
+    with tempfile.TemporaryDirectory() as tmp:
+        code, out, _ = _run(["--badge", "57", "--mode", "4", "--out", tmp, "--skip-canva"], generate=generator,
+                            vision=vision)
+        (run_dir,) = Path(tmp).iterdir()
+        meta = json.loads((run_dir / "run_meta.json").read_text(encoding="utf-8"))
+    (issues,) = meta["issues"].values()
+    assert code == 0 and meta["status"] == "ok_with_issues"
+    assert issues[0].startswith("未確認:") and "can't assist" in issues[0]
+    assert len(generator.calls) == 2                       # 未確認は清書のやり直しのきっかけにしない
 
 
 def test_final_with_a_shape_issue_is_redrawn_once_and_the_better_one_is_kept():

@@ -315,12 +315,12 @@ _RETRY_PREFIXES = {
 
 
 def _measure(image: Path, vision: Vision) -> dict[str, Any]:
-    """設定を知らせずに数えさせる。失敗したら空（照合しない）。"""
+    """設定を知らせずに数えさせる。失敗したら ``error`` だけを返す（照合しない）。"""
     try:
         return vision(_MEASURE_PROMPT, [("数える対象の画像", image)])
     except ProviderError as err:
-        print(f"[WARN] Stage 4: {image.name} の本数を数えられませんでした: {err}")
-        return {}
+        print(f"[WARN] {image.name} の本数を数えられませんでした: {err}")
+        return {"error": str(err)}
 
 
 def _measured_issues(measured: dict[str, Any], character: dict[str, Any], result: dict[str, list[str]],
@@ -401,6 +401,12 @@ def inspect_final(image: Path, *, character: dict[str, Any], spec: dict[str, Any
     found["skipped"] = analysis["skipped"]
     if analysis.get("error"):
         found["error"] = analysis["error"]
+    # 検査か数えが失敗した完成画像を「指摘なし」で返さない（2026-11-25 の 57 の真球で、Vision が尾を数えるのを
+    # 断り、7 本に届かない絵が ok になった）。「未確認:」はやり直しのきっかけにはしない
+    error = analysis.get("error") or (analysis.get("measurements") or {}).get("error")
+    if error:
+        found["missing"].append(f"未確認: 検査の一部ができなかったため、尾の本数・番号・体数を確かめていない。"
+                                f"画像で数えて確かめる（{error}）")
     return found
 
 
