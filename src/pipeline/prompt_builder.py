@@ -186,9 +186,9 @@ def _object_block(spec: dict[str, Any], references: list[dict[str, Any]] | None)
     appendage = objects.appendage_text(spec)
     lines += [f"- 耳と尾: {appendage[0]}", f"  {appendage[1]}"]
     lines += objects.part_lines(spec)
-    if spec.get("parts"):
-        lines.append("  Each assigned body part becomes the named part of the object; no human body part is drawn"
-                     " outside the object.")
+    if spec.get("parts"):          # 外に描かないのは、割り当てた部位だけ（ほかの部位は --arms などの指定のまま）
+        lines.append("  Assigned body parts (" + ", ".join(spec["parts"]) + ") become the named parts of the object"
+                     " and are not drawn as human or animal parts outside it.")
     lines.append("- 大きさ: 寸法の指定は無い。その物として自然な大きさと比率で描く。")
     if any(ref.get("kind") == "object" for ref in references or []):
         lines.append("- 形・構造・素材感は、添付した「変形先の参考」の画像に合わせる（使い方は [参照画像の扱い]）。")
@@ -570,7 +570,9 @@ def build_joint_prompt(
         blocks.append([f"===== {index} 体目: {character['name_ja']} ====="])
         if objects.is_object(spec):
             blocks += [_character_block(character), state_lines(character), _keep_block(character, spec),
-                       _object_block(spec, references)]
+                       # 変形先の参考は、そのキャラクターのものだけを見せる（ほかの子の物の写真に合わせさせない）
+                       _object_block(spec, [ref for ref in references or []
+                                            if ref.get("owner") == character["name_ja"]])]
         else:
             blocks += [_character_block(character), state_lines(character), _keep_block(character), _shape_block(spec)]
         blocks += [_tail_block(character, spec), _expression_block(spec)]

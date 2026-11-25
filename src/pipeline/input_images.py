@@ -194,10 +194,12 @@ def resolve(
         })
 
     for role, (label, limit, _) in ROLES.items():
-        for subject in {image.get("subject") for image in images if image["kind"] == role}:
-            count = sum(1 for image in images if image["kind"] == role and image.get("subject") == subject)
+        # 持ち主の省略は 1 体目と同じ（単体の物品化で、省略と subject: 1 を別々に数えて 2 枚通さないため）
+        owner = lambda image: image.get("subject") or 1  # noqa: E731
+        for subject in {owner(image) for image in images if image["kind"] == role}:
+            count = sum(1 for image in images if image["kind"] == role and owner(image) == subject)
             if count > limit:
-                per = f"{subject} 体目のキャラクターに" if subject else ""
+                per = f"{subject} 体目のキャラクターに " if role == "object" else ""
                 raise ValueError(f"役割 {role}（{label}）は {per}{limit} 枚までです（{count} 枚指定されています）。")
     base = next((image for image in images if image["kind"] == "base"), None)
     markup = next((image for image in images if image["kind"] == "markup"), None)

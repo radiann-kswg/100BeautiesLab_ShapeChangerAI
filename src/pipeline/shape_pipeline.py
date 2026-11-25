@@ -372,7 +372,7 @@ def _joint_references(plan: Plan, final: bool = False) -> list[dict[str, Any]]:
     if final and any(ref.get("kind") == "markup" for ref in shared):
         shared = [ref for ref in shared if ref.get("kind") != "base"]
     return shared + [
-        {**ref, "role": f"{ref['role']}（{subject.character['name_ja']}）"}
+        {**ref, "role": f"{ref['role']}（{subject.character['name_ja']}）", "owner": subject.character["name_ja"]}
         for subject in plan.subjects
         for ref in [ref for ref in subject.references if ref.get("official")][:1]
         + [ref for ref in subject.references if ref.get("kind") == "object"]

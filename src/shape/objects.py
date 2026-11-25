@@ -175,20 +175,34 @@ def limb_text(spec: dict[str, Any], limb: str) -> tuple[str, str]:
     if part := _part(spec, limb):
         label = PARTS[limb]
         wear, extra = ("袖と手", "手") if limb == "arms" else ("脚の衣装と靴", "靴")
+        banned = "arms or hands" if limb == "arms" else "legs or shoes"     # 割り当てた側の部位だけを禁じる
         return (f"{spec['name_ja']}の「{part}」になる。{wear}の色と柄を「{part}」へ移す。"
                 f"物の外に人の{label}・{extra}は描かない。左右の対は「{part}」の左右 1 つずつで数える。",
                 f"they become the object's \"{part}\": carry their colours and patterns onto it, and draw no human"
-                " limbs, hands or shoes outside the object.")
+                f" {banned} outside the object.")
     return _LIMB_TEXT[spec["limbs"][limb]]
 
 
+#: 耳か尾の一方だけを割り当てたときの、もう一方の英語の説明。
+_OTHER_APPENDAGE_EN = {
+    "keep": "{other}: kept in their original form and count, protruding from the object with their bases attached"
+            " to its surface.",
+    "integrate": "{other}: merged into the object and drawn as countable artwork lying on its surface.",
+}
+
+
 def appendage_text(spec: dict[str, Any]) -> tuple[str, str]:
+    """耳と尾の扱い。物の部分に割り当てた側は専用の説明、割り当てていない側だけに keep / integrate の説明を使う。"""
     base = _APPENDAGE_TEXT[spec["appendages"]]
     ears, tail = _part(spec, "ears"), _part(spec, "tail")
     if not (ears or tail):
         return base
+    pairs = (("耳", "Ears", ears), ("尾", "Tail", tail))
     ja = [f"{label}は「{part}」になる。{label}の色と毛並み・種類と本数が読み取れるように「{part}」へ移し、"
-          f"物の外に動物の{label}は出さない。" for label, part in (("耳", ears), ("尾", tail)) if part]
+          f"物の外に動物の{label}は出さない。" for label, _, part in pairs if part]
+    en = [f"{name}: they become the object's \"{part}\", carrying their colour and fur onto it; draw no animal"
+          f" {name.lower()} outside the object." for _, name, part in pairs if part]
     if not (ears and tail):
         ja.append(("尾" if ears else "耳") + "は" + base[0].split("は", 1)[1])
-    return " ".join(ja), base[1] + " Where an ear or tail is assigned to an object part, it becomes that part."
+        en.append(_OTHER_APPENDAGE_EN[spec["appendages"]].format(other="Tail" if ears else "Ears"))
+    return " ".join(ja), " ".join(en)

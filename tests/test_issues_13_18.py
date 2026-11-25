@@ -131,6 +131,48 @@ def test_body_parts_become_parts_of_the_object():
         assert code == 2 and expected in err, (argv, err)
 
 
+def test_assigned_parts_ban_only_themselves_outside_the_object():
+    # PR #19 のレビュー: 割り当てていない部位まで「外に描かない」と書いて、--arms keep などと食い違っていた
+    from src.shape import objects
+
+    spec = apply_details(build_object_spec("ソファ", arms="keep", legs="keep"), parts={"arms": "肘掛け"})
+    assert "no human arms or hands" in objects.limb_text(spec, "arms")[1]
+    assert "shoes" not in objects.limb_text(spec, "arms")[1]
+    assert objects.limb_text(spec, "legs") == objects._LIMB_TEXT["keep"]       # 脚は --legs keep のまま
+    prompt = _preview(["--badge", "63", "--object", "ソファ", "--arms", "keep", "--part", "torso=背もたれ"])[
+        "subjects"][0]["prompt"]
+    assert "Assigned body parts (torso)" in prompt and "no human body part" not in prompt
+
+    # 割り当てた耳・尾には、元の keep / integrate の説明を英語でも使わない
+    both = apply_details(build_object_spec("ベッド"), parts={"ears": "枕", "tail": "毛布"})
+    ja, en = objects.appendage_text(both)
+    assert "keep their original form" not in en and "\"枕\"" in en and "\"毛布\"" in en
+    one = apply_details(build_object_spec("ベッド", appendages="integrate"), parts={"tail": "毛布"})
+    ja, en = objects.appendage_text(one)
+    assert en.startswith("Tail: they become") and "Ears: merged into the object" in en and "耳は物の表面へ統合し" in ja
+
+
+def test_single_object_reference_counts_an_omitted_subject_as_the_first():
+    import io
+
+    from PIL import Image
+
+    from src.pipeline import input_images
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (8, 8), "white").save(buffer, format="PNG")
+    png = buffer.getvalue()
+    try:
+        input_images.resolve(
+            [{"role": "object", "object_key": key, "provenance": "own_photo", **extra}
+             for key, extra in (("a", {}), ("b", {"subject": 1}))],
+            locate=None, fetch=lambda key: png)
+    except ValueError as err:
+        assert "1 体目のキャラクターに 1 枚まで" in str(err), err
+    else:
+        raise AssertionError("省略と subject: 1 の 2 枚を通した")
+
+
 # ── #18 表情と改稿の上書き ─────────────────────────────────────────────
 
 
@@ -230,6 +272,9 @@ def test_joint_object_reference_goes_only_to_its_owner():
             assert any(role.startswith("変形先の参考") for role in roles[1])
             attachments = [item["role"] for item in preview["joint_preview"]["attachments"]]
             assert any(role.startswith("変形先の参考") and role.endswith("（63(ムツミ)）") for role in attachments)
+            # 清書のプロンプトでも、参考画像に合わせるのはソファになる 63 だけ（PR #19 のレビュー）
+            bed, sofa = preview["joint_preview"]["prompt"].split("===== 2 体目")
+            assert "「変形先の参考」の画像に合わせる" not in bed and "「変形先の参考」の画像に合わせる" in sofa
             for bad, expected in (({"subject": 1}, "物品化するキャラクター"), ({"subject": None}, "subject")):
                 wrong = [{**spec[0], **bad}]
                 code, _, err = _run(["--joint", "26:4,63:ソファ", "--images", json.dumps(wrong), "--dry-run"])
