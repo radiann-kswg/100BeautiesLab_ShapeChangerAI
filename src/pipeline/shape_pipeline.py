@@ -366,7 +366,8 @@ def _joint_references(plan: Plan, final: bool = False) -> list[dict[str, Any]]:
     """合同の 1 枚に添付する、入力画像と、各キャラクターの公式画像 1 枚ずつと変形先の参考。
 
     公式画像と変形先の参考の役割には、誰の画像かを書く（持ち主の分からない画像から、識別記号が別のキャラクターへ
-    写るのを防ぐ）。``final`` は 5 段階の清書で、赤入れがあれば加筆の起点を渡さない（``for_stage`` と同じ理由）。
+    写るのを防ぐ）。``final`` は 5 段階の清書で、赤入れがあれば加筆の起点を渡さない（``input_images.without_final`` と同じ理由）。
+    合同は入力画像を清書でしか使わないので、赤入れは清書に渡す（単体はラフだけに渡す）。
     """
     shared = plan.shared_references
     if final and any(ref.get("kind") == "markup" for ref in shared):
