@@ -600,6 +600,12 @@ def test_checklist_hidden_numbers_extra_tails_and_joint_final_review():
     correction_generator._measured_issues(
         {"tail_tips": [{}] * 5, "figure_count": 1, "numbers": [{"text": "58", "position": "右側面"}]}, hidden, result)
     assert result["violations"][0].startswith("番号: 設定では隠れている") and "余分な尾を消して 4 本" in result["missing"][0]
+    # 合同の清書では、隠れている番号を持つ子の番号だけを数え上げで探す（再実行で、清書が 58 の箱に「58」を描いた）
+    shown = {"tail_tips": [], "figure_count": 2, "numbers": [{"text": "58", "position": "右の箱"}, {"text": "42", "position": "襟"}]}
+    owners = [{"name_ja": "58", "appearance_details": [hidden["appearance_details"][0] + "; Arabic numeral '58'"]},
+              {"name_ja": "42", "appearance_details": ["Chest / NumberMark: on the left collar; Arabic numeral '42'"]}]
+    assert correction_generator.hidden_numbers_drawn(Path("x.png"), owners, lambda text, images: shown) == {
+        "58": ["番号: 設定では隠れている番号「58」が描かれている。番号を消す"]}
 
     # 合同の清書も 1 体ずつ照合表で検査し、指摘があれば 1 回やり直す。画風はラフに渡さない
     generator, vision = _FakeGenerator(), _fake_vision([_OK, _OK, _OK, _OK])

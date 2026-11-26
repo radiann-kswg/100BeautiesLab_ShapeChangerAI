@@ -55,7 +55,8 @@ from ..utils.provider import GenerationResult, ProviderError
 from ..utils.run_log import finalize_run_logs, initialize_run_logs
 from . import input_images
 from .correction_generator import (
-    correct_roughs, final_issues, inspect_final, inspect_joint_member, inspect_joint_mixing, retry_issues,
+    correct_roughs, final_issues, hidden_numbers_drawn, inspect_final, inspect_joint_member, inspect_joint_mixing,
+    retry_issues,
 )
 from .design_reference import Confirm, ReferenceCancelled, Vision, observation_block, observe_design
 from .final_generator import JOINT_HEADER, SINGLE_HEADER, generate_finals, rough_reference
@@ -893,8 +894,11 @@ def execute(
                 if final_issues(found):
                     print(f"[WARN] Stage 5: {image.name} の {name} に指摘がありました: {' / '.join(final_issues(found))}")
                 retry += [f"{name}: {issue}" for issue in retry_issues(found)]
+            for name, items in hidden_numbers_drawn(image, [s.character for s in plan.subjects], vision).items():
+                members[name]["violations"] += items
+                retry += [f"{name}: {issue}" for issue in items]
             inspected[image.name] = members
-            return None if all(found["skipped"] for found in members.values()) else retry
+            return None if not retry and all(found["skipped"] for found in members.values()) else retry
 
         def review(image: Path) -> list[str] | None:
             found = inspect_final(image, character=first.character, spec=first.spec, layout=args.layout,
