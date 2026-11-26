@@ -364,10 +364,11 @@ def test_tail_counts_are_taken_out_whatever_the_wording_and_the_joint_target_sur
     found = {"shape_issues": ["尾が片側に重なっている"], "violations": ["尾: 4本しかない"],
              "missing": ["尻尾が4本しかなく、設定は7本", "尾: 配置が指定と違う（右上の 1 本が無い）", "尾: 本数が少ない"],
              "composition_issues": []}
-    found["violations"].append("尾の先端が1本だけ橙色。公式は銀色")       # 色の違反は本数の指摘ではない
+    found["violations"] += ["尾の先端が1本だけ橙色。公式は銀色", "尾の先端が1本だけオレンジ。公式は白"]   # 色の違反は残す
+    found["missing"].append("尾が8本ある（設定は7本）")
     assert correction_generator._pop_tail_counts(found) == [
-        "尾: 4本しかない", "尻尾が4本しかなく、設定は7本", "尾: 本数が少ない"]
-    assert found["violations"] == ["尾の先端が1本だけ橙色。公式は銀色"]
+        "尾: 4本しかない", "尻尾が4本しかなく、設定は7本", "尾: 本数が少ない", "尾が8本ある（設定は7本）"]
+    assert found["violations"] == ["尾の先端が1本だけ橙色。公式は銀色", "尾の先端が1本だけオレンジ。公式は白"]
     assert found["missing"] == ["尾: 配置が指定と違う（右上の 1 本が無い）"]
     assert found["shape_issues"] == ["尾が片側に重なっている"]
     # 合同の 1 体ずつの検査は、場面に溶け込む構図でも、誰を検査するかを書く
@@ -381,6 +382,29 @@ def test_tail_counts_are_taken_out_whatever_the_wording_and_the_joint_target_sur
         correction_generator.inspect_joint_member(Path("x.png"), character=character, spec=spec, design={},
                                                   references=[], others=["B"], vision=vision)
         assert "検査するのは A の 1 体だけ" in vision.seen[-1]["text"] and "B も描かれている" in vision.seen[-1]["text"]
+
+
+def test_a_run_still_draws_when_every_inspection_fails():
+    # GeneratorsAI PR #47 では、OpenAI のキーが無いか全部断られると、清書の候補が 0 枚になって絵が出なくなる。
+    # ShapeChangerAI は、確かめられなかったラフを外さずに後ろへ並べるので、絵は出て「未確認」が残る
+    generator, asked = _FakeGenerator(), []
+
+    def vision(text, images):
+        asked.append(text)
+        raise ProviderError("OPENAI_API_KEY が未設定です")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        code, out, _ = _run(["--badge", "57", "--mode", "4", "--out", tmp, "--skip-canva"], generate=generator,
+                            vision=vision, confirm=lambda warning: True)
+        (run_dir,) = Path(tmp).iterdir()
+        meta = json.loads((run_dir / "run_meta.json").read_text(encoding="utf-8"))
+        assert (run_dir / meta["results"][0]["file"]).is_file()
+    assert code == 0 and meta["status"] == "ok_with_issues", out
+    (issues,) = meta["issues"].values()
+    assert issues[0].startswith("未確認:")
+    # 閉じた目は、瞳の欠落に数えさせない（GeneratorsAI 2a82897 と同じ）
+    inspections = [text for text in asked if "検査係" in text]
+    assert inspections and all(correction_generator._CLOSED_EYES_RULE in text for text in inspections)
 
 
 def test_mixed_provider_fixes_roughs_with_the_editor_and_draws_the_rest_with_the_main_model():

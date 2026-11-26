@@ -84,15 +84,19 @@ def _hidden_number(character: dict[str, Any]) -> bool:
                for line in character.get("appearance_details") or [])
 
 
+#: 閉じた目は、瞳の色の欠落に数えさせない。gpt-6.2-sol は、眠って目を閉じた子を 5 枚とも「瞳の欠落」と数えた
+#: （GeneratorsAI #46 の Codex の比較。GeneratorsAI 2a82897 と同じ扱い）
+_CLOSED_EYES_RULE = "閉じた目で見えない瞳の色や形は、missing に入れない。"
+
 #: 尾の本数は、検査の指摘（修正・並べ替え・清書のやり直しのきっかけ）にしない。gpt-4o は扇状に重なった尾をまとめて
 #: 「1 本」と数え、同じ絵（平均差 0.7/255）を 1 本・5 本と数え分けた（2026-11-26 の 57 の真球。#25）。
 #: 数えた本数は ``tail_counts`` に記録し、依頼者が画像で確かめる
 _TAIL_COUNT_RULE = "尾の本数は数えない（別に数えて記録する）。"
 
 
-#: 尾の本数の指摘（「尾: 4 本しかない」「尻尾が 4 本しかなく」「尾: 本数が少ない」）。配置・色の指摘
-#: （「尾: 配置が〜」「尾の先端が 1 本だけ橙色」）は除く（PR #26 の追試）
-_TAIL_COUNT = re.compile(r"(尾|しっぽ)[^。]*?(\d+\s*本|本数)")
+#: 尾の本数の指摘: 総数の過不足を言う文（「尾: 4 本しかない」「尻尾が 4 本しかなく」「尾: 本数が少ない」
+#: 「尾が 8 本ある（設定は 7 本）」）。「尾の先端が 1 本だけオレンジ」のような色や形の指摘は除く（PR #26 の追試）
+_TAIL_COUNT = re.compile(r"(尾|しっぽ)[^。]*?(本数|しか|足りな|余分|多い|少ない|設定は\s*\d+\s*本)")
 
 
 def _pop_tail_counts(result: dict[str, Any]) -> list[str]:
@@ -101,7 +105,7 @@ def _pop_tail_counts(result: dict[str, Any]) -> list[str]:
     moved: list[str] = []
     for key in _ISSUE_KEYS:
         counts = [item for item in result[key]
-                  if _TAIL_COUNT.search(item) and "配置" not in item and "色" not in item]
+                  if _TAIL_COUNT.search(item) and "配置" not in item]
         result[key] = [item for item in result[key] if item not in counts]
         moved += counts
     return moved
@@ -215,7 +219,7 @@ def _object_inspection_prompt(character: dict[str, Any], spec: dict[str, Any], d
         "- composition_issues: " + composition_rule
         + "物の外へ出す腕・脚・耳・尾が設定より多い場合は、破綻として入れる。\n"
         "- 指定どおりの変化（体が物の形になる、衣装が色と柄として表面に移る、手足の収納）は問題にしない。"
-        "物の素材感（ビニール、布、陶器、木など）、陰影による濃淡、角度の違いも問題にしない。"
+        "物の素材感（ビニール、布、陶器、木など）、陰影による濃淡、角度の違いも問題にしない。" + _CLOSED_EYES_RULE
         + ("\n- 公式画像は、キャラクターの外見（配色・模様・顔立ち）の照合に使う。" if has_official else "")
         + ("\n- 「変形先の参考」の画像は、物の形・構造・素材感の照合にだけ使う。キャラクターの外見の基準ではない。"
            if has_object_image else "")
@@ -290,7 +294,7 @@ def _inspection_prompt(character: dict[str, Any], spec: dict[str, Any], layout: 
         "- composition_issues: " + composition_rule
         + "腕・脚・靴・耳などの部位が設定より多い（靴が 4 つ、脚が 2 組など）場合は、破綻として入れる。\n"
         "- 指定どおりの変形（顔の拡大、衣装が面に沿う、手足の収納）は問題にしない。"
-        "陰影による濃淡、ポーズや角度の違いも問題にしない。"
+        "陰影による濃淡、ポーズや角度の違いも問題にしない。" + _CLOSED_EYES_RULE
         + ("\n- 2 枚目以降は公式画像。キャラクターの外見はこれと照合する。" if has_official else "")
         + ("\n- 最後の 1 枚（赤入れ）は公式画像ではなく、加筆の起点の絵に赤い印で修正の指示を描き込んだもの。"
            "印が指す場所が指示のとおりに直っていなければ「赤入れ未反映: 〜」、赤い印や指示の文字がラフに"
