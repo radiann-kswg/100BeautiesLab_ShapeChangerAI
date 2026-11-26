@@ -65,8 +65,9 @@ def ask_json(text: str, images: list[tuple[str, Path]]) -> dict[str, Any]:
             except (ProviderError, ValueError):
                 if attempt:
                     raise
-                # 断られたら、何の検査かを書き添えて 1 回だけ聞き直す（#25 の 6）
-                content = [{"type": "text", "text": _RETRY_NOTE + text}, *content[1:]]
+                # 断られたら、何の検査かを書き添えて 1 回だけ聞き直す（#25 の 6）。聞き直した回数を数えられるように表示する
+                print(f"[WARN] OpenAI Vision ({model}) に断られたため、聞き直します: {(message.content or '')[:80]}")
+                content =[{"type": "text", "text": _RETRY_NOTE + text}, *content[1:]]
     except ProviderError:
         raise
     except Exception as err:  # noqa: BLE001 — SDK の例外型に依存しない
