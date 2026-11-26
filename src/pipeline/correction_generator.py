@@ -8,8 +8,9 @@
 - ``composition_issues``  構図の破綻
 
 重い食い違い（shape_issues + violations が 3 件以上）は指摘を添えて作り直し、それ未満は
-そのラフを起点に画像編集で直す（規則は GeneratorsAI の Stage 4 と同じ）。検査に失敗した
-ラフは「未検査」と記録してそのまま通す。
+そのラフを起点に画像編集で直す（規則は GeneratorsAI の Stage 4 と同じ）。画像編集には、元の作画指定の
+全文ではなく、直す点と保つ点だけの短い指示を渡す。直した絵はもう一度検査し、その結果で並べる。検査に失敗した
+ラフは「未検査」と記録してそのまま通し、確かめた絵より後ろに並べる。
 
 数えれば分かる点（見えている尾の本数、描かれた体数）は、設定を知らせない別の呼び出しで
 数えさせ、設定との照合はコードで行う。設定の本数を先に見せると、Vision はその数に合わせて
@@ -529,6 +530,85 @@ def _issue_lines(analysis: dict[str, Any]) -> tuple[list[str], list[str]]:
     return fix, analysis["missing"]
 
 
+def _keep_shape_lines(spec: dict[str, Any]) -> list[str]:
+    """部分修正で保たせる形: 輪郭（物品化は物の名前）と、手足・耳と尾の扱い。"""
+    if objects.is_object(spec):
+        return [f"- 物: 「{spec['name_ja']}」として読める形のまま。人の体の輪郭（頭・胴・肩・腰）を戻さない。",
+                f"- 顔: {objects.face_text(spec)[0]}",
+                f"- 腕: {objects.limb_text(spec, 'arms')[0]}",
+                f"- 脚: {objects.limb_text(spec, 'legs')[0]}",
+                f"- 耳と尾: {objects.appendage_text(spec)[0]}"]
+    lines = [f"- 輪郭: {spec['silhouette_ja']}"]
+    for limb, label in (("arms", "腕"), ("legs", "脚")):
+        text = limb_text(spec, limb)
+        if text:
+            lines.append(f"- {label}: {text[0]}")
+    appendage = appendage_text(spec)
+    if appendage:
+        lines.append(f"- 耳と尾: {appendage[0]}")
+    return lines
+
+
+def _fix_prompt(character: dict[str, Any], spec: dict[str, Any], layout: str, refs: list[dict[str, Any]],
+                notes: list[str]) -> str:
+    """ラフを起点にした部分修正のプロンプト。元の作画指定の全文は付けない。
+
+    全文を付けると、編集が「最初から描く」指示として読まれ、描き直しに寄る。GeneratorsAI は同じ理由で、i2i の
+    修正には短い最小修正の指示だけを使う（#25 の 2）。2026-11-25 の 57 の真球では、全文と人型の公式画像を受けた
+    GPT Image の修正が、尾を足す代わりに手と靴を球の外へ出した。
+    """
+    has_official = any(ref.get("official") for ref in refs)
+    has_object = any(ref.get("kind") == "object" for ref in refs)
+    lines = [
+        "[修正の依頼 — 最小修正]",
+        f"参照1 は、{character['name_ja']} が{'「' + spec['name_ja'] + '」になった' if objects.is_object(spec) else '形状変化した'}"
+        f"姿のラフです。{_layout_note(spec, layout)}",
+        "構図・画風・線と塗り・形状の輪郭と、問題の無い部分は参照1 のまま保ち、次の点だけを最小限の変更で直してください。"
+        "最初から描き直さないでください。",
+        "",
+        *notes,
+        "",
+        "[保つこと]",
+        *_keep_shape_lines(spec),
+        *_identity_lines(character),
+        *[line for line in state_lines(character) if line.startswith("-")],
+        "",
+        "[参照画像の扱い]",
+        *[f"- 参照{i}: {ref['role']}" for i, ref in enumerate(refs, start=1)],
+    ]
+    if has_official:
+        lines.append("- 公式画像は、顔立ち・髪・瞳・配色・耳・尾・番号の字形の照合にだけ使う。体の形・頭身・ポーズ・手足は写さない"
+                     "（形は参照1 のまま）。")
+    if has_object:
+        lines.append("- 変形先の参考は、物の形・構造・素材感の照合にだけ使う。ロゴ・文字・柄・配色は写さない。")
+    lines += [
+        "- 画像内に説明文・ラベル・署名・透かしを入れない。",
+        "Edit reference 1 minimally: fix only the listed points and keep its composition, style, shape outline"
+        " and everything else unchanged. Use the official references only to check the character's design,"
+        " never their body shape, pose or limbs.",
+    ]
+    return "\n".join(lines)
+
+
+def _rank(entry: dict[str, Any], final: dict[str, Any]) -> tuple[int, int, int]:
+    """並べ替えのキー。``final`` は、修正した絵なら再検査の結果、そうでなければ最初の検査の結果。
+
+    確かめて指摘の無い絵 → 確かめて指摘の残った絵（少ない順）→ 検査か数え上げを断られた絵 → 修正に失敗した元のラフ。
+    同じ段では、元のラフを修正した絵より前にする。断られた絵は、指摘 0 件に見えても確かめていないので後ろにする
+    （2026-11-26 の 120940 で、数えるのを断られたラフが清書の基準になった。検査そのものを断られた絵は
+    measurements を持たないので、skipped も見る）。
+    """
+    fix, must = _issue_lines(final)
+    count = len(fix) + len(must)
+    unverified = bool(final["skipped"] or (final.get("measurements") or {}).get("error"))
+    edited = int(entry["action"] in ("corrected", "regenerated"))
+    if entry["action"] == "kept_after_failed_fix":
+        return 3, count, edited
+    if unverified:
+        return 2, count, edited
+    return (0 if not count else 1), count, edited
+
+
 def correct_roughs(
     roughs: list[Path],
     *,
@@ -545,10 +625,11 @@ def correct_roughs(
     vision: Vision,
     editor: Generator | None = None,
 ) -> dict[str, Any]:
-    """``{"passed", "corrected", "all", "log"}`` を返す。``all`` は問題の少なかった順。
+    """``{"passed", "corrected", "all", "log"}`` を返す。``all`` は、修正した絵は再検査の結果で、問題の少なかった順
+    （:func:`_rank`）。
 
     ``references`` は Stage 3 でラフに添付した参照。作り直しには同じものを、ラフを起点にした修正には
-    Stage 4 へ渡す役割の参照（公式画像、赤入れ、物品化の変形先の参考）だけを添付する。
+    Stage 4 へ渡す役割の参照のうち、公式画像 2 枚と物品化の変形先の参考だけを添付する。
     作り直しは ``generator``、ラフを起点にした修正は ``editor``（既定は ``generator``）で行う。
     """
     stage_dir.mkdir(parents=True, exist_ok=True)
@@ -584,12 +665,13 @@ def correct_roughs(
                 text = ("[前回のラフで見つかった問題]\n" + "\n".join(notes)
                         + "\n上の問題を解消して、最初から描き直してください。\n\n" + compose(refs))
             else:
+                # 公式画像は、検査と同じ 2 枚まで。多く渡すほど、人型の体へ引き戻される
                 action, stem = "corrected", f"rough_{index:02d}_corrected"
+                stage4 = for_stage(references, 4)
                 refs = [{"path": rough, "rel": rough.name, "role": "修正対象のラフ", "official": False},
-                        *for_stage(references, 4)]
-                text = ("[修正の依頼]\n参照1 は修正対象のラフです。構図・画風・問題の無い部分はそのまま保ち、"
-                        "次の点だけを最小限の変更で直してください。\n" + "\n".join(notes)
-                        + "\n\n以下は元の作画指定です。\n\n" + compose(refs))
+                        *[ref for ref in stage4 if ref.get("official")][:2],
+                        *[ref for ref in stage4 if not ref.get("official")]]
+                text = _fix_prompt(character, spec, layout, refs, notes)
             try:
                 draw = generator if severe else (editor or generator)
                 made = draw(text, references=refs, out_dir=stage_dir, stem=stem, aspect=aspect, count=1)
@@ -601,15 +683,16 @@ def correct_roughs(
                 print(f"[WARN] Stage 4: ラフ {index} の修正に失敗したため、元のラフを使います: {err}")
         if entry["action"] in ("passed", "kept_after_failed_fix"):
             passed.append(rough)
-        # 修正済みは指摘を反映した前提で、問題の無かったラフの次に並べる。修正済みどうしは、元の指摘が少ない順
-        # （合同の清書は先頭の 1 枚だけを使う）。検査か数え上げを断られたラフは、指摘 0 件に見えても確かめていない
-        # ので、修正済みより後ろにする（2026-11-26 の 120940 で、数えるのを断られたラフが清書の基準になった。
-        # 検査そのものを断られたラフは measurements を持たないので、skipped も見る）
-        unverified = bool(analysis["skipped"] or (analysis.get("measurements") or {}).get("error"))
-        tier = 0 if entry["action"] == "passed" and not issue_count and not unverified else (
-            1 if entry["action"] in ("corrected", "regenerated") else
-            2 if entry["action"] == "passed" else 3)
-        ranked.append(((tier, issue_count), result_path))
+        final = analysis
+        if entry["action"] in ("corrected", "regenerated"):
+            # 直した絵を同じ観点でもう一度検査し、その結果で並べる（GeneratorsAI と同じ。#25 の 3）。
+            # 作り直しは最初から描いた絵なので、元のラフより悪くなることもある
+            final = inspect_rough(result_path, inspection, official, vision, character, layout, markup, spec, target)
+            entry["recheck"] = final
+            print(f"[INFO] Stage 4: ラフ {index} の{'修正' if entry['action'] == 'corrected' else '作り直し'}を再検査"
+                  + ("できませんでした" if final["skipped"] else
+                     f" → 指摘 {sum(len(item) for item in _issue_lines(final))} 件"))
+        ranked.append((_rank(entry, final), result_path))
         log.append(entry)
         print(f"[INFO] Stage 4: ラフ {index} → {entry['action']}（指摘 {issue_count} 件）")
 

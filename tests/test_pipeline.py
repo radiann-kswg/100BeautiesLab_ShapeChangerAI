@@ -226,6 +226,13 @@ def _fake_vision(inspections, observation=None):
 
     def vision(text, images):
         seen.append({"text": text, "labels": [label for label, _ in images]})
+        if any(mark in Path(images[0][1]).name for mark in ("_corrected_", "_regen_")):   # 直したラフの再検査
+            if "見えているとおりに数えて" in text:
+                return dict(_COUNTED)
+            outcome = vision.recheck.pop(0) if isinstance(vision.recheck, list) else vision.recheck
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
         if "観察してください" in text:
             if isinstance(observation, Exception):
                 raise observation
@@ -248,6 +255,7 @@ def _fake_vision(inspections, observation=None):
     vision.seen = seen
     vision.measurements = [{"tail_tips": [{}] * 7, "figure_count": 1, "numbers": []}] * len(queue)
     vision.mixing = {"mixed": []}
+    vision.recheck = {"shape_issues": [], "violations": [], "missing": [], "composition_issues": []}
     vision.final = {"shape_issues": [], "violations": [], "missing": [], "composition_issues": []}
     return vision
 
@@ -315,6 +323,25 @@ def test_roughs_whose_inspection_was_refused_are_ranked_after_checked_ones():
         # 確かめて指摘の無いラフ → 修正したラフ の順。断られたラフ 1 は清書の参照（上位 2 枚）に入らない
         assert [Path(ref["path"]).name for ref in synth_call["references"][:2]] == [
             "rough_03.png", "rough_02_corrected_01.png"], case
+
+
+def test_partial_fix_gets_a_short_prompt_and_fixed_roughs_are_rechecked():
+    # #25 の 2・3: 部分修正には元の作画指定の全文を付けず、公式画像は 2 枚まで。直した絵は再検査して、その結果で並べる
+    generator, vision = _FakeGenerator(), _fake_vision([_LIGHT, _LIGHT, _OK])
+    vision.recheck = [{**_OK, "missing": ["尾: まだ 6 本"]}, dict(_OK)]       # ラフ 1 の修正は指摘が残り、ラフ 2 は直った
+    with tempfile.TemporaryDirectory() as tmp:
+        code, out, _ = _run(["--badge", "57", "--mode", "4", "--out", tmp, "--skip-canva"], generate=generator, vision=vision)
+        (run_dir,) = Path(tmp).iterdir()
+        log = json.loads((run_dir / "stage4_correct" / "analysis_log.json").read_text(encoding="utf-8"))
+    assert code == 0, out
+    _, fix_call, _, synth_call = generator.calls
+    assert fix_call["prompt"].startswith("[修正の依頼 — 最小修正]") and "5 本しか見えない" in fix_call["prompt"]
+    assert "全身が一つの真球になる" in fix_call["prompt"] and "- 参照1: 修正対象のラフ" in fix_call["prompt"]
+    assert "[表現の約束]" not in fix_call["prompt"] and "[構図]" not in fix_call["prompt"]
+    assert sum(ref["official"] for ref in fix_call["references"]) == 2
+    assert [entry["recheck"]["missing"] for entry in log[:2]] == [["尾: まだ 6 本"], []] and "recheck" not in log[2]
+    # 確かめて指摘の無いラフ 3 → 直ったラフ 2 の修正。指摘の残ったラフ 1 の修正は後ろ
+    assert [Path(ref["path"]).name for ref in synth_call["references"][:2]] == ["rough_03.png", "rough_02_corrected_01.png"]
 
 
 def test_mixed_provider_fixes_roughs_with_the_editor_and_draws_the_rest_with_the_main_model():
