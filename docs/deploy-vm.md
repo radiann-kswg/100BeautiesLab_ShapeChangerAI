@@ -41,7 +41,7 @@ gcloud compute ssh generators-ai --zone=<ZONE> --command "bash ~/setup_shapechan
 1. git と Python の venv を用意する。
 2. `/opt/shapechanger` へ公開リポジトリを clone する。2 回目以降は取得し直して `main` の内容へ合わせる（公開側は履歴が別系統なので pull は使わない。VM で追跡ファイルを直接書き換えていた場合、その変更は捨てられる）。続けて 2 つのサブモジュールを取得する。
 3. `requirements-mcp.txt` を venv に入れる。
-4. `.env` を作り直す。`GEMINI_API_KEY`・`OPENAI_API_KEY`・`DRIVE_*` は Secret Manager の最新版を VM のサービスアカウントで読む（PC を経由しない）。`OUTPUT_SINK=drive`・`MCP_TRANSPORT=stdio` を書き、モデル名などの秘密でない行（`GEMINI_REFERENCE_MODEL`・`GPT_MODEL`・`OPENAI_IMAGE_QUALITY`・`GCS_BUCKET` など）は既存の `.env` から引き継ぐ。
+4. `.env` を作り直す。`GEMINI_API_KEY`・`OPENAI_API_KEY`・`DRIVE_*` は Secret Manager の最新版を VM のサービスアカウントで読む（PC を経由しない）。`OUTPUT_SINK=drive`・`MCP_TRANSPORT=stdio` を書き、モデル名などの秘密でない行（`GEMINI_REFERENCE_MODEL`・`SHAPECHANGE_VISION_MODEL`・`OPENAI_IMAGE_QUALITY`・`GCS_BUCKET` など）は既存の `.env` から引き継ぐ。
 5. 生成 API を呼ばない範囲で確かめる（依存の import、`--list-modes`、`--dry-run`）。
 
 VM が使うのは公開リポジトリの内容なので、コードやシェーダーの更新は、先に [publish.md](publish.md) の手順で公開側へ出してから、上のコマンドを実行する。

@@ -8,6 +8,7 @@ Stage 4 の画像を完成画像として使う。Canva の連携が設定され
 from __future__ import annotations
 
 import shutil
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
@@ -35,9 +36,15 @@ RETRY_HEADER = (
     "前回の清書で、次の問題が見つかりました。これを解消して、最初から清書し直してください。\n"
 )
 
-#: 完成画像を見て、やり直しが要る指摘（形状の崩れ・赤入れの未反映・尾の本数・番号の重複）を返す関数。
-#: 判定できなかった（検査や数えが失敗した）絵には None を返す。None の清書はやり直さず、None のやり直しは選ばない。
-Review = Callable[[Path], list[str] | None]
+@dataclass
+class IncompleteReview:
+    """合同で一部の検査ができなかった。確認できた指摘はやり直しに使えるが、この画像を改善済みとは判定できない。"""
+
+    known_issues: list[str]
+
+
+# 全項目を検査できた場合は指摘のリスト、判定できなければ None を返す。
+Review = Callable[[Path], list[str] | IncompleteReview | None]
 
 
 def rough_reference(path: Path, role: str = "検査を通ったラフ") -> dict[str, Any]:
@@ -86,7 +93,8 @@ def generate_finals(
             synth.append(target)
 
     for index, image in enumerate(list(synth) if review else []):
-        issues = review(image)
+        original_review = review(image)
+        issues = original_review.known_issues if isinstance(original_review, IncompleteReview) else original_review
         if not issues or not drawn:
             continue
         entry: dict[str, Any] = {"from": image.name, "reason": issues, "kept": image.name}
@@ -103,7 +111,7 @@ def generate_finals(
             continue
         entry["to"] = redo.name
         redo_issues = review(redo)
-        if redo_issues is not None and len(redo_issues) < len(issues):
+        if isinstance(redo_issues, list) and len(redo_issues) < len(issues):
             synth[index] = redo
             entry["kept"] = redo.name
         notes.append(f"やり直しの対象の指摘があったため清書をやり直しました（{image.name} → {redo.name}）。"

@@ -44,7 +44,7 @@ ENV_VARS = {
     "OUTPUT_SINK": "drive",
     "GCS_PREFIX": "shapechange",             # 中間画像の置き場は GeneratorsAI と同じバケットで、接頭辞で分ける
     "GEMINI_REFERENCE_MODEL": "models/gemini-3.1-flash-image",
-    "GPT_MODEL": "gpt-4o",
+    "SHAPECHANGE_VISION_MODEL": "gpt-6.2-sol",
     "OPENAI_IMAGE_QUALITY": "standard",
 }
 # Secret Manager から渡す値。Canva は GeneratorsAI の連携を流用しないので入れない。

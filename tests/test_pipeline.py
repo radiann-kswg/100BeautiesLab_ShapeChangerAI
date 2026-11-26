@@ -226,6 +226,13 @@ def _fake_vision(inspections, observation=None):
 
     def vision(text, images):
         seen.append({"text": text, "labels": [label for label, _ in images]})
+        if any(mark in Path(images[0][1]).name for mark in ("_corrected_", "_regen_")):   # 直したラフの再検査
+            if "見えているとおりに数えて" in text:
+                return dict(_COUNTED)
+            outcome = vision.recheck.pop(0) if isinstance(vision.recheck, list) else vision.recheck
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
         if "観察してください" in text:
             if isinstance(observation, Exception):
                 raise observation
@@ -248,14 +255,16 @@ def _fake_vision(inspections, observation=None):
     vision.seen = seen
     vision.measurements = [{"tail_tips": [{}] * 7, "figure_count": 1, "numbers": []}] * len(queue)
     vision.mixing = {"mixed": []}
+    vision.recheck = {"shape_issues": [], "violations": [], "missing": [], "composition_issues": []}
     vision.final = {"shape_issues": [], "violations": [], "missing": [], "composition_issues": []}
     return vision
 
 
 _OK = {"shape_issues": [], "violations": [], "missing": [], "composition_issues": [], "overall_ok": True}
 _COUNTED = {"tail_tips": [{}] * 7, "figure_count": 1, "numbers": []}   # 57 の設定どおりに数えた答え
-_LIGHT = {**_OK, "missing": ["尾: 設定は 7 本だが 5 本しか見えない"], "composition_issues": ["左端が見切れている"]}
-_SEVERE = {**_OK, "shape_issues": ["輪郭が球でなく人型のまま"], "violations": ["蛇足: 羽", "文字: ラベル"]}
+_LIGHT = {**_OK, "missing": ["髪飾り: 設定ではポニーテールの根元に緑の髪留めがあるが無い"], "composition_issues": ["左端が見切れている"]}
+_SEVERE = {**_OK, "shape_issues": ["輪郭が球でなく人型のまま", "腕が外に出ている", "脚が外に出ている"],
+           "violations": ["蛇足: 羽", "文字: ラベル"]}
 
 
 def test_five_stages_inspect_fix_and_finalize():
@@ -287,14 +296,115 @@ def test_five_stages_inspect_fix_and_finalize():
     rough_call, fix_call, regen_call, synth_call = generator.calls
     assert rough_call["count"] == 3 and "尾は 7 本に見える" in rough_call["prompt"]
     # 軽い指摘はそのラフを起点に直し、重い指摘（形状 + 違反が 3 件以上）は作り直す
-    assert fix_call["references"][0]["role"] == "修正対象のラフ" and "5 本しか見えない" in fix_call["prompt"]
+    assert fix_call["references"][0]["role"] == "修正対象のラフ" and "緑の髪留めがあるが無い" in fix_call["prompt"]
     assert all(ref["official"] for ref in regen_call["references"]) and "蛇足: 羽" in regen_call["prompt"]
     # 清書の参照は、問題の無かったラフが先頭
     assert [Path(ref["path"]).name for ref in synth_call["references"][:2]] == ["rough_02.png", "rough_01_corrected_01.png"]
     # 検査には形状の指定と公式画像を渡している
     inspection = next(call for call in vision.seen if "検査係" in call["text"])
     assert "全身が一つの真球になる" in inspection["text"] and inspection["labels"][0] == "検査対象のラフ"
+    # 検査の文にキャラクター名を書かない（名前があると gpt-4o が「特定のキャラクターの識別」として断る。#25 の 6）
+    assert "イズナ" not in inspection["text"] and "依頼者のオリジナルキャラクター" in inspection["text"]
     assert any("Canva" in note for note in meta["stages"]["stage5"]["notes"])   # 連携が無ければ省いたと記録する
+
+
+def test_roughs_whose_inspection_was_refused_are_ranked_after_checked_ones():
+    # 2026-11-26 の 120940 で、gpt-4o が数えるのを断ったラフが「指摘なし」で清書の基準になった。
+    # 検査そのものを断られたラフも同じ（measurements が無いので、以前は確かめた絵と同じ先頭に並んだ）
+    for case in ("inspection", "count"):
+        generator = _FakeGenerator()
+        if case == "inspection":
+            vision = _fake_vision([ProviderError("I'm sorry, I can't assist"), _LIGHT, _OK])
+        else:
+            vision = _fake_vision([_OK, _LIGHT, _OK])
+            vision.measurements = [ProviderError("refused"), dict(_COUNTED), dict(_COUNTED), dict(_COUNTED)]
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, _ = _run(["--badge", "57", "--mode", "4", "--out", tmp, "--skip-canva"],
+                                generate=generator, vision=vision)
+        rough_call, fix_call, synth_call = generator.calls
+        assert code == 0 and fix_call["stem"] == "rough_02_corrected", (case, out)
+        # 確かめて指摘の無いラフ → 修正したラフ の順。断られたラフ 1 は清書の参照（上位 2 枚）に入らない
+        assert [Path(ref["path"]).name for ref in synth_call["references"][:2]] == [
+            "rough_03.png", "rough_02_corrected_01.png"], case
+
+
+def test_partial_fix_gets_a_short_prompt_and_fixed_roughs_are_rechecked():
+    # #25 の 2・3: 部分修正には元の作画指定の全文を付けず、公式画像は 2 枚まで。直した絵は再検査して、その結果で並べる
+    generator, vision = _FakeGenerator(), _fake_vision([_LIGHT, _LIGHT, _OK])
+    vision.recheck = [{**_OK, "missing": ["髪飾り: まだ無い"]}, dict(_OK)]       # ラフ 1 の修正は指摘が残り、ラフ 2 は直った
+    with tempfile.TemporaryDirectory() as tmp:
+        code, out, _ = _run(["--badge", "57", "--mode", "4", "--out", tmp, "--skip-canva"], generate=generator, vision=vision)
+        (run_dir,) = Path(tmp).iterdir()
+        log = json.loads((run_dir / "stage4_correct" / "analysis_log.json").read_text(encoding="utf-8"))
+    assert code == 0, out
+    _, fix_call, _, synth_call = generator.calls
+    assert fix_call["prompt"].startswith("[修正の依頼 — 最小修正]") and "緑の髪留めがあるが無い" in fix_call["prompt"]
+    assert "全身が一つの真球になる" in fix_call["prompt"] and "- 参照1: 修正対象のラフ" in fix_call["prompt"]
+    assert "[表現の約束]" not in fix_call["prompt"] and "[構図]" not in fix_call["prompt"]
+    assert sum(ref["official"] for ref in fix_call["references"]) == 2
+    assert [entry["recheck"]["missing"] for entry in log[:2]] == [["髪飾り: まだ無い"], []] and "recheck" not in log[2]
+    # 確かめて指摘の無いラフ 3 → 直ったラフ 2 の修正。指摘の残ったラフ 1 の修正は後ろ
+    assert [Path(ref["path"]).name for ref in synth_call["references"][:2]] == ["rough_03.png", "rough_02_corrected_01.png"]
+
+
+def test_partial_fix_keeps_a_midway_transformation():
+    # --amount < 1 の部分修正に完成形の輪郭だけを書くと、編集が変形を完了させる（PR #26 のレビュー）
+    generator = _FakeGenerator()
+    with tempfile.TemporaryDirectory() as tmp:
+        code, out, _ = _run(["--badge", "57", "--mode", "4", "--amount", "0.5", "--out", tmp, "--skip-canva"],
+                            generate=generator, vision=_fake_vision([_LIGHT, _OK, _OK]))
+    fix_call = next(call for call in generator.calls if call["stem"] == "rough_01_corrected")
+    assert code == 0, out
+    assert "変形の途中（変形量 約 50%）" in fix_call["prompt"] and "まだ完成形にはしない" in fix_call["prompt"]
+    assert "全身が一つの真球になる" not in fix_call["prompt"]
+
+
+def test_tail_counts_are_taken_out_whatever_the_wording_and_the_joint_target_survives_a_scene():
+    # PR #26 のレビュー: 尾の本数は言い回しや欄が違っても指摘に残さない。配置の指摘は残す
+    found = {"shape_issues": ["尾が片側に重なっている"], "violations": ["尾: 4本しかない"],
+             "missing": ["尻尾が4本しかなく、設定は7本", "尾: 配置が指定と違う（右上の 1 本が無い）", "尾: 本数が少ない"],
+             "composition_issues": []}
+    found["violations"] += ["尾の先端が1本だけ橙色。公式は銀色", "尾の先端が1本だけオレンジ。公式は白"]   # 色の違反は残す
+    found["missing"].append("尾が8本ある（設定は7本）")
+    assert correction_generator._pop_tail_counts(found) == [
+        "尾: 4本しかない", "尻尾が4本しかなく、設定は7本", "尾: 本数が少ない", "尾が8本ある（設定は7本）"]
+    assert found["violations"] == ["尾の先端が1本だけ橙色。公式は銀色", "尾の先端が1本だけオレンジ。公式は白"]
+    assert found["missing"] == ["尾: 配置が指定と違う（右上の 1 本が無い）"]
+    assert found["shape_issues"] == ["尾が片側に重なっている"]
+    # 合同の 1 体ずつの検査は、場面に溶け込む構図でも、誰を検査するかを書く
+    from src.shape import cues
+    from src.shape.objects import build_object_spec
+    character = {"name_ja": "A", "appearance_details": [], "tails": [], "palette": [], "tail_count": 0}
+    vision = _fake_vision([])
+    vision.final = dict(_OK)
+    for composition in ("showcase", "scene"):
+        spec = cues.apply(build_object_spec("ソファ"), composition, ["face"])
+        correction_generator.inspect_joint_member(Path("x.png"), character=character, spec=spec, design={},
+                                                  references=[], others=["B"], vision=vision)
+        assert "検査するのは A の 1 体だけ" in vision.seen[-1]["text"] and "B も描かれている" in vision.seen[-1]["text"]
+
+
+def test_a_run_still_draws_when_every_inspection_fails():
+    # GeneratorsAI PR #47 では、OpenAI のキーが無いか全部断られると、清書の候補が 0 枚になって絵が出なくなる。
+    # ShapeChangerAI は、確かめられなかったラフを外さずに後ろへ並べるので、絵は出て「未確認」が残る
+    generator, asked = _FakeGenerator(), []
+
+    def vision(text, images):
+        asked.append(text)
+        raise ProviderError("OPENAI_API_KEY が未設定です")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        code, out, _ = _run(["--badge", "57", "--mode", "4", "--out", tmp, "--skip-canva"], generate=generator,
+                            vision=vision, confirm=lambda warning: True)
+        (run_dir,) = Path(tmp).iterdir()
+        meta = json.loads((run_dir / "run_meta.json").read_text(encoding="utf-8"))
+        assert (run_dir / meta["results"][0]["file"]).is_file()
+    assert code == 0 and meta["status"] == "ok_with_issues", out
+    (issues,) = meta["issues"].values()
+    assert issues[0].startswith("未確認:")
+    # 閉じた目は、瞳の欠落に数えさせない（GeneratorsAI 2a82897 と同じ）
+    inspections = [text for text in asked if "検査係" in text]
+    assert inspections and all(correction_generator._CLOSED_EYES_RULE in text for text in inspections)
 
 
 def test_mixed_provider_fixes_roughs_with_the_editor_and_draws_the_rest_with_the_main_model():
@@ -328,7 +438,9 @@ def test_mixed_editor_falls_back_to_gemini_when_gpt_image_fails():
 def test_redo_that_could_not_be_counted_is_not_chosen_over_the_first_final():
     # 2026-11-25 の 57 の真球（手足なし）で、やり直しの清書は Vision が数えるのを断ったぶん指摘が少なく見え、選ばれた
     generator, vision = _FakeGenerator(), _fake_vision([_OK, _OK, _OK])
-    vision.measurements = vision.measurements + [{"tail_tips": [{}], "figure_count": 1, "numbers": []}, ProviderError("refused")]
+    doubled = [{"text": "57", "position": "腕章"}, {"text": "57", "position": "胸"}]     # 番号の重複で清書をやり直す
+    vision.measurements = vision.measurements + [{"tail_tips": [{}] * 7, "figure_count": 1, "numbers": doubled},
+                                                 ProviderError("refused")]
     with tempfile.TemporaryDirectory() as tmp:
         code, out, _ = _run(["--badge", "57", "--mode", "4", "--out", tmp, "--skip-canva"], generate=generator,
                             vision=vision)
@@ -471,10 +583,10 @@ def test_final_with_a_shape_issue_is_redrawn_once_and_the_better_one_is_kept():
     assert meta["stages"]["stage5"]["inspection"]["mode04_NumberTales-57_01_retry_01.png"]["skipped"] is True
     assert len(generator.calls) == 3
 
-    # 形状以外の指摘（蛇足など）だけなら、やり直さない。合同の清書もやり直さない
+    # 形状以外の指摘（蛇足など）だけなら、やり直さない。合同の清書も 1 回までやり直す
     plan = shape_pipeline.describe_plan(shape_pipeline.build_plan(shape_pipeline.parse_args(["--badge", "57", "--mode", "4"])))
     joint = shape_pipeline.describe_plan(shape_pipeline.build_plan(shape_pipeline.parse_args(["--joint", "85:0,73:3"])))
-    assert plan["max_generated_images"] == 8 and joint["max_generated_images"] == 9
+    assert plan["max_generated_images"] == 8 and joint["max_generated_images"] == 10
 
 
 def test_requested_scene_objects_are_not_reported_as_additions():
@@ -494,7 +606,7 @@ def test_requested_scene_objects_are_not_reported_as_additions():
 
 
 def test_counted_measurements_are_checked_against_the_settings_in_code():
-    # 判定が「問題なし」でも、設定を知らせずに数えた本数が設定と違えば指摘になる
+    # 判定が「問題なし」でも、設定を知らせずに数えた体数が設定と違えば指摘になる。尾の本数は指摘にせず記録だけ（#25）
     vision = _fake_vision([_OK, _OK, _OK])
     vision.measurements = [{"tail_tips": [{}] * 5, "figure_count": 1, "numbers": []}, {"tail_tips": [{}] * 7, "figure_count": 2, "numbers": []},
                            {"tail_tips": [{}] * 7, "figure_count": 1, "numbers": []}]
@@ -502,8 +614,8 @@ def test_counted_measurements_are_checked_against_the_settings_in_code():
         _run(["--badge", "57", "--mode", "4", "--out", tmp, "--skip-canva"], generate=_FakeGenerator(), vision=vision)
         (run_dir,) = Path(tmp).iterdir()
         log = json.loads((run_dir / "stage4_correct" / "analysis_log.json").read_text(encoding="utf-8"))
-    assert [entry["action"] for entry in log] == ["corrected", "corrected", "passed"]
-    assert any("先端が見えているのは 5 本（" in item and "設定は 7 本" in item for item in log[0]["missing"])
+    assert [entry["action"] for entry in log] == ["passed", "corrected", "passed"]
+    assert log[0]["missing"] == [] and "先端が見えているのは 5 本（" in log[0]["tail_counts"][0]
     assert any("2 体描かれている" in item for item in log[1]["composition_issues"])
     # 数える呼び出しには設定（本数）を渡さない
     blind = next(call for call in vision.seen if "見えているとおりに数えて" in call["text"])
@@ -586,6 +698,80 @@ def test_joint_run_inspects_each_character_then_draws_them_together():
     for bad in (["--joint", "85:0"], ["--joint", "85:0,73:3", "--layout", "sequence"], ["--joint", "85:0,73"]):
         code, _, _ = _run(bad + ["--dry-run"])
         assert code == 2, bad
+
+
+def test_hidden_numbers_extra_tails_and_joint_final_review():
+    """2026-11-26 の箱化 6 件: 検査が尾の本数しか挙げず、脚の出た 42・隠れているはずの「58」・ハートの 24 が通った。"""
+    empty = {"shape_issues": [], "violations": [], "missing": [], "composition_issues": []}
+    hidden = {"tail_count": 4, "name_ja": "58(イソヤ)",
+              "appearance_details": ["Shoulder / NumberMark: left shoulder (hidden, normally not visible)"]}
+    result = {key: [] for key in empty}
+    correction_generator._measured_issues(
+        {"tail_tips": [{}] * 5, "figure_count": 1, "numbers": [{"text": "58", "position": "右側面"}]}, hidden, result)
+    assert result["violations"][0].startswith("番号: 設定では隠れている") and "余分な尾を消して 4 本" in result["tail_counts"][0]
+    assert result["missing"] == []
+    # 隠れ番号は本人の番号の字だけで判定する。時計の文字盤の数字は消させない（PR #26 のレビュー）
+    result = {key: [] for key in empty}
+    correction_generator._measured_issues(
+        {"tail_tips": [], "figure_count": 1, "numbers": [{"text": "12", "position": "上"}, {"text": "3", "position": "右"}]},
+        hidden, result)
+    assert result["violations"] == []
+
+    # 合同の清書も 1 体ずつ検査し、指摘があれば 1 回やり直す。画風はラフに渡さない
+    generator, vision = _FakeGenerator(), _fake_vision([_OK, _OK, _OK, _OK])
+    vision.measurements = [{"tail_tips": [{}] * 8, "figure_count": 1, "numbers": []}] * 2 + [_COUNTED] * 2
+    vision.final = [{**empty, "shape_issues": ["脚: 脚が箱の外に出ている"]}, dict(empty), dict(empty), dict(empty)]
+    with tempfile.TemporaryDirectory() as tmp:
+        code, out, _ = _run(["--joint", "85:0,73:3", "--style", "ゆるいちびキャラ風", "--out", tmp, "--skip-canva"],
+                            generate=generator, vision=vision)
+        assert code == 0, out
+        (run_dir,) = Path(tmp).iterdir()
+        meta = json.loads((run_dir / "run_meta.json").read_text(encoding="utf-8"))
+    rough_85, rough_73, final, retry = generator.calls
+    assert "ちびキャラ" not in rough_85["prompt"] + rough_73["prompt"] and "ちびキャラ" in final["prompt"]
+    assert "85(ハッコ): 脚: 脚が箱の外に出ている" in retry["prompt"]
+    assert meta["status"] == "ok" and meta["stages"]["stage5"]["retries"][0]["kept"].endswith("_retry_01.png")
+    assert set(meta["stages"]["stage5"]["inspection"]["joint_01.png"]) == {"85(ハッコ)", "73(ナトミ)"}
+
+
+def _joint_final_review(outcomes):
+    vision = _fake_vision([_OK, _OK])
+    vision.final = list(outcomes)
+    with tempfile.TemporaryDirectory() as tmp:
+        result = shape_pipeline.run_pipeline(["--joint=85:0,73:3", "--rough-count=1", "--skip-canva", f"--out={tmp}"],
+                                             generate=_FakeGenerator(), vision=vision)
+        meta = json.loads((Path(result["run_dir"]) / "run_meta.json").read_text(encoding="utf-8"))
+        assert Path(result["finals"][0]).is_file()
+    assert meta["status"] == result["status"]
+    assert meta["issues"] == result.get("issues", {})
+    return result
+
+
+def test_joint_final_reports_each_uninspected_member():
+    refused = ProviderError("inspection refused")
+    for outcomes, missing in (([refused, _OK], ["85(ハッコ)"]), ([refused, refused], ["85(ハッコ)", "73(ナトミ)"])):
+        result = _joint_final_review(outcomes)
+        assert result["status"] == "ok_with_issues"
+        assert "final_retries" not in result
+        warnings = result["issues"]["joint_01.png"]
+        assert len(warnings) == len(missing)
+        for name in missing:
+            assert any(name in warning and "未確認" in warning for warning in warnings)
+            assert result["final_inspection"]["joint_01.png"][name]["error"] == "inspection refused"
+
+
+def test_joint_retry_requires_complete_inspection_before_replacing_original():
+    defect = {**_OK, "shape_issues": ["脚: 箱から出ている"]}
+    refused = ProviderError("inspection refused")
+    for retry in ([refused, _OK], [_OK, refused], [refused, refused]):
+        result = _joint_final_review([defect, _OK, *retry])
+        assert result["final_retries"][0]["kept"] == "joint_01.png"
+        assert result["issues"]["joint_01.png"] == ["85(ハッコ): 脚: 箱から出ている"]
+        assert result["status"] == "ok_with_issues"
+
+    result = _joint_final_review([defect, refused, _OK, _OK])
+    assert result["final_retries"][0]["kept"] == "joint_01_retry_01.png"
+    assert result["status"] == "ok"
 
 
 def test_joint_run_keeps_same_slug_characters_in_separate_directories():

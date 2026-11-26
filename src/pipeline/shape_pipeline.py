@@ -54,9 +54,11 @@ from ..utils.paths import build_run_dir, default_output_base, git_commit, projec
 from ..utils.provider import GenerationResult, ProviderError
 from ..utils.run_log import finalize_run_logs, initialize_run_logs
 from . import input_images
-from .correction_generator import correct_roughs, final_issues, inspect_final, inspect_joint_mixing, retry_issues
+from .correction_generator import (
+    correct_roughs, final_issues, inspect_final, inspect_joint_member, inspect_joint_mixing, retry_issues,
+)
 from .design_reference import Confirm, ReferenceCancelled, Vision, observation_block, observe_design
-from .final_generator import JOINT_HEADER, SINGLE_HEADER, generate_finals, rough_reference
+from .final_generator import JOINT_HEADER, SINGLE_HEADER, IncompleteReview, generate_finals, rough_reference
 from .input_images import for_stage
 from .prompt_builder import ITERATE_ROLE, LAYOUT_ASPECT, LAYOUTS, build_joint_prompt, build_prompt
 
@@ -374,8 +376,8 @@ class Plan:
         """この実行で生成しうる画像の枚数の上限（ラフ + その修正 + 完成）。"""
         if self.args.quick:
             return self.args.count
-        # 1 体の清書は、検査で形状の指摘が出たら 1 回だけやり直す
-        return len(self.subjects) * self.rough_count * 2 + self.args.count * (1 if self.joint else 2)
+        # 清書は、検査で形状などの指摘が出たら 1 回だけやり直す（合同も 1 体ずつ検査する）
+        return len(self.subjects) * self.rough_count * 2 + self.args.count * 2
 
     @property
     def rough_count(self) -> int:
@@ -657,8 +659,10 @@ def build_plan(args: argparse.Namespace, argv: list[str] | None = None, *,
                 mine = [image for image in object_images if image.get("subject") == number]
                 references = input_images.arrange(mine, official)
 
+                # 画風も清書だけで使う。ラフは清書で外見の基準になるので、公式画像の線と塗りで描く。2026-11-26 の
+                # 合同では「ゆるいちびキャラ風」がラフにも効き、脚を出して座る 42 やハートを描き足した 24 が出た
                 def build(refs: list[dict[str, Any]], character=character, spec=spec) -> str:
-                    return build_prompt(character, spec, references=refs, style=args.style)
+                    return build_prompt(character, spec, references=refs)
             else:
                 references = input_images.arrange(shared, official)
 
@@ -813,6 +817,7 @@ def execute(
 
         # (対象, 観察ブロック, Stage 4 を通った画像, 参照の並びからプロンプトを組む関数)
         best: list[tuple[Subject, str, list[Path], Callable[[list[dict[str, Any]]], str]]] = []
+        designs: dict[str, dict[str, Any]] = {}
         for index, subject in enumerate(plan.subjects, start=1):
             root = run_dir / f"char_{subject.character['slug']}_{index:02d}" if plan.joint else run_dir
             name = subject.character["name_ja"]
@@ -820,6 +825,7 @@ def execute(
             design = observe_design(subject.character, subject.references, root / "stage2_reference",
                                     vision=vision, confirm=confirm)
             block = observation_block(design)
+            designs[subject.key] = design
 
             def compose(refs: list[dict[str, Any]], subject=subject, block=block) -> str:
                 return with_block(subject.build(refs), block)
@@ -870,6 +876,27 @@ def execute(
         # 形状の指摘（「絵の描かれた板」など）が出た清書は、generate_finals が 1 回だけやり直す
         inspected: dict[str, dict[str, Any]] = {}
 
+        def joint_review(image: Path) -> list[str] | IncompleteReview:
+            """合同の清書を 1 体ずつ検査する。ラフで通った特徴が清書で崩れたら、1 回だけやり直させる。"""
+            names = [subject.character["name_ja"] for subject in plan.subjects]
+            members: dict[str, dict[str, Any]] = {}
+            retry: list[str] = []
+            labels = [f"{name}（{index}体目）" if names.count(name) > 1 else name
+                      for index, name in enumerate(names, start=1)]
+            for index, (name, subject) in enumerate(zip(labels, plan.subjects)):
+                found = inspect_joint_member(image, character=subject.character, spec=subject.spec,
+                                             design=designs[subject.key], references=subject.references,
+                                             others=names[:index] + names[index + 1:], vision=vision)
+                members[name] = found
+                if found["skipped"]:
+                    print(f"[WARN] Stage 5: {image.name} の {name} を検査できませんでした: {found.get('error', '')}")
+                    continue
+                if final_issues(found):
+                    print(f"[WARN] Stage 5: {image.name} の {name} に指摘がありました: {' / '.join(final_issues(found))}")
+                retry += [f"{name}: {issue}" for issue in retry_issues(found)]
+            inspected[image.name] = members
+            return IncompleteReview(retry) if any(member["skipped"] for member in members.values()) else retry
+
         def review(image: Path) -> list[str] | None:
             found = inspect_final(image, character=first.character, spec=first.spec, layout=args.layout,
                                   amount=args.amount, design=design, references=rough_references, vision=vision)
@@ -887,7 +914,7 @@ def execute(
             roughs, header=header, prompt=final_prompt, references=references,
             stage_dir=run_dir / "stage5_final", stem=stem, aspect=plan.aspect, count=args.count,
             generator=generator, skip_canva=args.skip_canva, title=title,
-            fallback_to_rough=not plan.joint, review=None if plan.joint else review,
+            fallback_to_rough=not plan.joint, review=joint_review if plan.joint else review,
         )
     except ReferenceCancelled as err:
         return finish("cancelled", [], [str(err)], {})
@@ -910,13 +937,31 @@ def execute(
                 print(f"[WARN] Stage 5: {name} で識別記号の取り違えが見つかりました: "
                       f"{' / '.join(inspection['mixed'])}")
         stages["stage5"]["mixing"] = summary["mixing"] = mixing
-        issues = {name: inspection["mixed"] for name, inspection in mixing.items() if inspection["mixed"]}
+        issues = {}
+        for path in stage5["synth"]:
+            mix = mixing[path.name]
+            found = list(mix["mixed"])
+            if mix["skipped"]:
+                found.append("未確認: キャラクター間の取り違えを検査できませんでした。")
+            for name, member in inspected[path.name].items():
+                if member["skipped"]:
+                    found.append(f"{name}: 未確認: このキャラクターを検査できませんでした。")
+                found.extend(f"{name}: {item}" for item in final_issues(member))
+            if found:
+                issues[path.name] = found
     else:
-        stages["stage5"]["inspection"] = summary["final_inspection"] = inspected
-        if stage5["retries"]:
-            stages["stage5"]["retries"] = summary["final_retries"] = stage5["retries"]
         issues = {path.name: final_issues(inspected[path.name]) for path in stage5["synth"]
                   if path.name in inspected and final_issues(inspected[path.name])}
+        # 尾の本数は検査の指摘にしない（数え上げが当てにならない。#25）。数えた結果は依頼者が画像で確かめる
+        counts = {path.name: inspected[path.name]["tail_counts"] for path in stage5["synth"]
+                  if inspected.get(path.name, {}).get("tail_counts")}
+        if counts:
+            summary["tail_counts"] = counts
+            print("[INFO] 尾の本数は自動では判断しません。数え上げの記録（当てにならないことがあります）: "
+                  + " / ".join(f"{name}: {'、'.join(items)}" for name, items in counts.items()))
+    stages["stage5"]["inspection"] = summary["final_inspection"] = inspected
+    if stage5["retries"]:
+        stages["stage5"]["retries"] = summary["final_retries"] = stage5["retries"]
     # 指摘が残った完成画像は、完成画像として返しつつ ok と分ける（一覧だけで気付けるように）
     return finish("partial" if errors else "ok_with_issues" if issues else "ok", finals, errors,
                   {"model": model, "api_mode": api_mode, "stages": stages, "issues": issues,

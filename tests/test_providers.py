@@ -22,7 +22,7 @@ from src.utils.provider import ProviderError  # noqa: E402
 _PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
 )
-_ENV_KEYS = ("OPENAI_API_KEY", "GPT_MODEL", "OPENAI_IMAGE_MODEL", "OPENAI_IMAGE_QUALITY", "DALLE_MODEL",
+_ENV_KEYS = ("OPENAI_API_KEY", "GPT_MODEL", "SHAPECHANGE_VISION_MODEL", "OPENAI_IMAGE_MODEL", "OPENAI_IMAGE_QUALITY", "DALLE_MODEL",
              "GEMINI_API_KEY", "GEMINI_IMAGE_MODEL", "GEMINI_REFERENCE_MODEL", "GEMINI_IMAGE_SLEEP")
 
 
@@ -104,11 +104,50 @@ def test_unreadable_reference_is_dropped_with_a_warning():
     assert [ref["rel"] for ref, _, _ in loaded] == ["ref.png"] and "broken.png" in out.getvalue()
 
 
+def test_vision_asks_once_more_after_a_refusal():
+    # #25 の 6: 2026-11-26 に gpt-4o が検査と数え上げを断った。何の検査かを書き添えて 1 回だけ聞き直す
+    from src.openai import vision
+
+    # 途中で切れた答え（finish_reason=length）は、形の正しい JSON でも聞き直す（PR #26 の追試）
+    for answers, expected in ((["", '{"tail_tips": []}'], {"tail_tips": []}),
+                              (["I'm sorry, I can't help with that.", "I'm sorry."], None),
+                              ([("length", '{"tail_tips": []}'), '{"tail_tips": [{}]}'], {"tail_tips": [{}]})):
+        calls: list = []
+
+        class Completions:
+            def create(self, **kwargs):
+                calls.append(kwargs)
+                answer = answers.pop(0)
+                reason, answer = answer if isinstance(answer, tuple) else ("stop", answer)
+                message = types.SimpleNamespace(content=answer, refusal="refused")
+                return types.SimpleNamespace(choices=[types.SimpleNamespace(message=message, finish_reason=reason)])
+
+        module = types.ModuleType("openai")
+        module.OpenAI = lambda **kw: types.SimpleNamespace(chat=types.SimpleNamespace(completions=Completions()))
+        original = sys.modules.get("openai")
+        sys.modules["openai"] = module
+        try:
+            with tempfile.TemporaryDirectory() as tmp, _Env(OPENAI_API_KEY="k"):
+                ref = _reference(Path(tmp))[0]
+                try:
+                    result = vision.ask_json("数えて", [("画像", ref["path"])])
+                except ProviderError:
+                    result = None
+        finally:
+            if original is None:
+                sys.modules.pop("openai", None)
+            else:
+                sys.modules["openai"] = original
+        assert result == expected and len(calls) == 2
+        first, second = (call["messages"][0]["content"] for call in calls)
+        assert first[0]["text"] == "数えて" and second[0]["text"].startswith("[補足]") and second[1:] == first[1:]
+
+
 def test_vision_sends_labelled_images_and_requires_a_json_object():
     from src.openai import vision
 
     calls: list = []
-    answers = ['{"observations": ["尾は 7 本"]}', '["not", "an", "object"]']
+    answers = ['{"observations": ["尾は 7 本"]}', '["not", "an", "object"]', '{}', '{}']
 
     class Completions:
         def create(self, **kwargs):
@@ -129,6 +168,14 @@ def test_vision_sends_labelled_images_and_requires_a_json_object():
                 pass
             else:
                 raise AssertionError("JSON オブジェクトでない応答が通った")
+        # JSON の配列は断りではないので聞き直さない
+        assert len(calls) == 2
+        # このリポジトリ用の SHAPECHANGE_VISION_MODEL だけを読み、GeneratorsAI と同じ名前の GPT_MODEL は読まない
+        with tempfile.TemporaryDirectory() as tmp, _Env(OPENAI_API_KEY="k", GPT_MODEL="gpt-4o"):
+            vision.ask_json("見て", [("公式画像", _reference(Path(tmp))[0]["path"])])
+        with tempfile.TemporaryDirectory() as tmp, _Env(OPENAI_API_KEY="k", SHAPECHANGE_VISION_MODEL="gpt-4o"):
+            vision.ask_json("見て", [("公式画像", _reference(Path(tmp))[0]["path"])])
+        assert calls[2]["model"] == vision.DEFAULT_MODEL == "gpt-6.2-sol" and calls[3]["model"] == "gpt-4o"
         content = calls[0]["messages"][0]["content"]
         assert [part["type"] for part in content] == ["text", "text", "image_url"]
         assert content[1]["text"] == "公式画像" and content[2]["image_url"]["url"].startswith("data:image/png;base64,")
