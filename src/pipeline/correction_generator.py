@@ -633,6 +633,7 @@ def correct_roughs(
     generator: Generator,
     vision: Vision,
     editor: Generator | None = None,
+    allow_mirror: bool = False,
 ) -> dict[str, Any]:
     """``{"passed", "corrected", "all", "log"}`` を返す。``all`` は、修正した絵は再検査の結果で、問題の少なかった順
     （:func:`_rank`）。
@@ -713,7 +714,8 @@ def correct_roughs(
                 eligible = (not final["skipped"] and not (final.get("measurements") or {}).get("error")
                             and not any(v.lstrip().startswith(laterality.PREFIXES) for v in final["violations"])
                             and all(len(final[k]) <= len(analysis[k]) for k in _ISSUE_KEYS))
-                check = laterality.check_edit(rough, result_path, sides, vision) if eligible else {"accepted": False}
+                check = (laterality.check_edit(rough, result_path, sides, vision, allow_mirror=allow_mirror)
+                         if eligible else {"accepted": False})
                 entry["side_edit_check"] = check
                 if not check["accepted"]:
                     corrected.remove(result_path)
