@@ -585,8 +585,6 @@ def _fix_prompt(character: dict[str, Any], spec: dict[str, Any], layout: str, re
     修正には短い最小修正の指示だけを使う（#25 の 2）。2026-11-25 の 57 の真球では、全文と人型の公式画像を受けた
     GPT Image の修正が、尾を足す代わりに手と靴を球の外へ出した。
     """
-    has_official = any(ref.get("official") for ref in refs)
-    has_object = any(ref.get("kind") == "object" for ref in refs)
     lines = [
         "[修正の依頼 — 最小修正]",
         f"参照1 は、{character['name_ja']} が{'「' + spec['name_ja'] + '」になった' if objects.is_object(spec) else '形状変化した'}"
@@ -604,10 +602,10 @@ def _fix_prompt(character: dict[str, Any], spec: dict[str, Any], layout: str, re
         "[参照画像の扱い]",
         *[f"- 参照{i}: {ref['role']}" for i, ref in enumerate(refs, start=1)],
     ]
-    if has_official:
+    if any(ref.get("official") for ref in refs):
         lines.append("- 公式画像は、顔立ち・髪・瞳・配色・耳・尾・番号の字形の照合にだけ使う。体の形・頭身・ポーズ・手足は写さない"
                      "（形は参照1 のまま）。")
-    if has_object:
+    if any(ref.get("kind") == "object" for ref in refs):
         lines.append("- 変形先の参考は、物の形・構造・素材感の照合にだけ使う。ロゴ・文字・柄・配色は写さない。")
     lines += [
         "- 画像内に説明文・ラベル・署名・透かしを入れない。",
@@ -719,7 +717,7 @@ def correct_roughs(
             entry["recheck"] = final
             print(f"[INFO] Stage 4: ラフ {index} の{'修正' if entry['action'] == 'corrected' else '作り直し'}を再検査"
                   + ("できませんでした" if final["skipped"] else
-                     f" → 指摘 {sum(len(item) for item in _issue_lines(final))} 件"))
+                     f" → 指摘 {_rank(entry, final)[1]} 件"))
         ranked.append((_rank(entry, final), result_path))
         log.append(entry)
         print(f"[INFO] Stage 4: ラフ {index} → {entry['action']}（指摘 {issue_count} 件）")

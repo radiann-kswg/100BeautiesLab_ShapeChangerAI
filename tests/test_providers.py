@@ -164,15 +164,14 @@ def test_vision_sends_labelled_images_and_requires_a_json_object():
                 pass
             else:
                 raise AssertionError("JSON オブジェクトでない応答が通った")
-        # 既定は gpt-6.2-sol で、temperature=0 を受け付けないので付けない。JSON の配列は断りではないので聞き直さない
-        assert "temperature" not in calls[0] and len(calls) == 2
+        # JSON の配列は断りではないので聞き直さない
+        assert len(calls) == 2
         # このリポジトリ用の SHAPECHANGE_VISION_MODEL だけを読み、GeneratorsAI と同じ名前の GPT_MODEL は読まない
         with tempfile.TemporaryDirectory() as tmp, _Env(OPENAI_API_KEY="k", GPT_MODEL="gpt-4o"):
             vision.ask_json("見て", [("公式画像", _reference(Path(tmp))[0]["path"])])
         with tempfile.TemporaryDirectory() as tmp, _Env(OPENAI_API_KEY="k", SHAPECHANGE_VISION_MODEL="gpt-4o"):
             vision.ask_json("見て", [("公式画像", _reference(Path(tmp))[0]["path"])])
-        assert calls[2]["model"] == vision.DEFAULT_MODEL == "gpt-6.2-sol" and "temperature" not in calls[2]
-        assert calls[3]["model"] == "gpt-4o" and calls[3]["temperature"] == 0
+        assert calls[2]["model"] == vision.DEFAULT_MODEL == "gpt-6.2-sol" and calls[3]["model"] == "gpt-4o"
         content = calls[0]["messages"][0]["content"]
         assert [part["type"] for part in content] == ["text", "text", "image_url"]
         assert content[1]["text"] == "公式画像" and content[2]["image_url"]["url"].startswith("data:image/png;base64,")

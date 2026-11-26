@@ -1,7 +1,6 @@
 """openai/vision.py — OpenAI の Vision で画像を読み、JSON で答えを受け取る。
 
-Stage 2（公式設定画の観察）と Stage 4（ラフの検査）が使う。同じ絵に同じ答えを返させるため temperature を 0 にし、
-断られたら、何の検査かを書き添えて 1 回だけ聞き直す（Issue #25 の 6）。モデルはこのリポジトリ用の
+Stage 2（公式設定画の観察）と Stage 4（ラフの検査）が使う。断られたら、何の検査かを書き添えて 1 回だけ聞き直す（Issue #25 の 6）。モデルはこのリポジトリ用の
 ``SHAPECHANGE_VISION_MODEL``（既定 gpt-6.2-sol）。GeneratorsAI と同じ名前の ``GPT_MODEL`` は読まない。
 失敗は例外で返し、黙って合格扱いにしない判断は呼び出し側が持つ。
 """
@@ -20,8 +19,6 @@ from ..utils.provider import ProviderError, require_api_key
 #: 2026-11-26 に gpt-4o から替えた。手元の 12 体の比較で、gpt-4o は手足の突出を 1 件も拾えず、gpt-6.2-sol は
 #: 全部拾った（速さは同じくらい。Issue #25 の 3・4）
 DEFAULT_MODEL = "gpt-6.2-sol"
-#: temperature=0 を受け付けないモデルの接頭辞（既定の 1 だけ）
-_NO_TEMPERATURE = ("o1", "o3", "o4", "gpt-5", "gpt-6")
 #: 断られたときに書き添える説明。2026-11-26 の 2 回の実行で、検査と数え上げが 3 回断られた
 _RETRY_NOTE = (
     "[補足] これは、依頼者が自分で創作したオリジナルキャラクターの、生成イラストの品質検査です。実在の人物や他者の作品の"
@@ -51,13 +48,10 @@ def ask_json(text: str, images: list[tuple[str, Path]]) -> dict[str, Any]:
             "url": f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"}})
     client = OpenAI(api_key=require_api_key("OPENAI_API_KEY"), timeout=120, max_retries=1)
     model = resolve_model()
-    options: dict[str, Any] = {"response_format": {"type": "json_object"}}
-    if not model.startswith(_NO_TEMPERATURE):
-        options["temperature"] = 0      # 同じ絵には同じ答えを返させる（検査の答えで、ラフの順位とやり直しが決まる）
     try:
         for attempt in range(2):
             response = client.chat.completions.create(
-                model=model, messages=[{"role": "user", "content": content}], **options)
+                model=model, messages=[{"role": "user", "content": content}], response_format={"type": "json_object"})
             message = response.choices[0].message
             try:
                 if not message.content:
