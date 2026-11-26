@@ -80,7 +80,7 @@ _PROVIDER = ("画像モデル。mixed（既定。ラフと清書は Gemini、Sta
 ImageRole = Literal["base", "markup", "composition", "reference", "object"]
 Provenance = Literal["own_generated", "own_work", "own_photo", "cc0", "public_domain"]
 _TRIPO_CHECK = ("true にすると、完成画像を Tripo で 3D にし、収納・非表示の手足が形の外へ出ていないかを記録する"
-                "（1 体のみ。1 枚 20 クレジット前後・2 分ほど。記録だけで、やり直しには使わない）")
+                "（合同は清書1枚を1回3D化し、対象ごとに照合。1 枚 20 クレジット前後・2 分ほど。記録だけで、やり直しには使わない）")
 _DRY_RUN = "true にすると生成せず、プロンプトと役割の付いた画像の一覧を返す（画像の生成は呼ばない）。生成の前に必ず確かめる"
 _WRITE = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True}
 _READ = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
@@ -149,7 +149,7 @@ class _Common(_Base):
     count: int = Field(1, ge=1, le=4, description="完成画像の枚数")
     rough_count: Optional[int] = Field(None, ge=1, le=5, description="ラフの枚数（既定は単体 3、合同は 1 体あたり 2）")
     skip_canva: bool = Field(False, description="Canva 仕上げを省く")
-    tripo_check: bool = Field(False, description=_TRIPO_CHECK)
+    tripo_check: bool = Field(True, description=_TRIPO_CHECK)
     provider: Provider = Field("mixed", description=_PROVIDER)
     work: Optional[str] = Field(None, description="作品キー（例: NumberTales, SinisterChangingGirls）")
 
@@ -250,6 +250,7 @@ class GenerateFromNaturalInput(_Base):
     work: Optional[str] = None
     provider: Provider = Field("mixed", description=_PROVIDER)
     skip_canva: bool = False
+    tripo_check: bool = Field(True, description=_TRIPO_CHECK)
     dry_run: bool = Field(False, description="true にすると画像を生成せず、依頼文の読み取り結果とプロンプトを返す"
                                              "（依頼文の読み取りには OpenAI の API を使う）")
 
@@ -279,7 +280,7 @@ class IterateInput(_Base):
     dry_run: bool = Field(False, description=_DRY_RUN + "。上書きした指定は overrides に「前回 → 今回」で出る")
     count: Optional[int] = Field(None, ge=1, le=4)
     skip_canva: bool = False
-    tripo_check: bool = Field(False, description=_TRIPO_CHECK + "。前回の指定は引き継がない")
+    tripo_check: bool = Field(True, description=_TRIPO_CHECK + "。前回の指定は引き継がない")
     # 描き方の指定の上書き（キャラクター・形状・物・layout は変えられない）
     arms: Optional[Literal["keep", "fold", "hide", ""]] = Field(None, description=_KEEP)
     legs: Optional[Literal["keep", "fold", "hide", ""]] = Field(None, description=_KEEP)

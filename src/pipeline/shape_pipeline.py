@@ -58,6 +58,7 @@ from .correction_generator import (
     correct_roughs, final_issues, inspect_final, inspect_joint_member, inspect_joint_mixing, retry_issues,
 )
 from .design_reference import Confirm, ReferenceCancelled, Vision, observation_block, observe_design
+from . import laterality
 from .final_generator import JOINT_HEADER, SINGLE_HEADER, FinalReview, generate_finals, rough_reference
 from .input_images import for_stage
 from .prompt_builder import ITERATE_ROLE, LAYOUT_ASPECT, LAYOUTS, build_joint_prompt, build_prompt
@@ -288,9 +289,9 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--quick", action="store_true",
                      help="検査なしで 1 回だけ生成する（Stage 1 のプロンプトをそのまま使う。加筆の起点があれば、その編集 1 回）")
     run.add_argument("--skip-canva", action="store_true", help="Stage 5 の Canva 仕上げを省く")
-    run.add_argument("--tripo-check", action="store_true",
+    run.add_argument("--tripo-check", action=argparse.BooleanOptionalAction, default=True,
                      help="完成画像を Tripo で 3D にし、収納・非表示の手足が形の外へ出ていないかを記録する"
-                          "（1 体のみ。1 枚 20 クレジット前後・2 分ほど。やり直しには使わない）")
+                          "（合同も清書単位。1 枚 20 クレジット前後・2 分ほど。やり直しには使わない）")
     run.add_argument("--revisions", default="", help="再生成で変えた点（; 区切り）")
     run.add_argument("--retry-of", default="", help="再生成元の実行フォルダー（記録用）")
     run.add_argument("--overrides", default="", help=argparse.SUPPRESS)   # 改稿で上書きした指定（記録用。コネクタが渡す）
@@ -350,6 +351,16 @@ class Plan:
     @property
     def joint(self) -> bool:
         return len(self.subjects) > 1
+
+    @property
+    def tripo_note(self) -> str | None:
+        if not self.args.tripo_check:
+            return None
+        if self.args.quick:
+            return "--quick では Tripo の構造検査を省きます。"
+        if self.joint:
+            return "合同清書1枚につき残高20クレジット以上で1回3D化し、対象ごとにラフと照合します。"
+        return "対象清書ごとに利用可能残高20クレジット以上で3D化・画像検査を行います。"
 
     @property
     def aspect(self) -> str:
@@ -936,7 +947,7 @@ def execute(
             roughs, header=header, prompt=final_prompt, references=references,
             stage_dir=run_dir / "stage5_final", stem=stem, aspect=plan.aspect, count=args.count,
             generator=generator, skip_canva=args.skip_canva, title=title,
-            fallback_to_rough=not plan.joint, review=joint_review if plan.joint else review,
+            editor=editor, vision=vision, fallback_to_rough=not plan.joint, review=joint_review if plan.joint else review,
         )
     except ReferenceCancelled as err:
         return finish("cancelled", [], [str(err)], {})
@@ -985,26 +996,26 @@ def execute(
         stages["stage5"]["retries"] = summary["final_retries"] = stage5["retries"]
     if args.tripo_check:
         stages["stage5"]["structure"] = summary["structure_check"] = _structure_check(
-            plan, stage5["synth"], run_dir / "stage5_final" / "structure", vision)
+            plan, stage5["synth"], run_dir / "stage5_final" / "structure", vision,
+            [(subject.character["name_ja"], subject.spec, files[0]) for subject, _, files, _ in best] if plan.joint else [])
     # 指摘が残った完成画像は、完成画像として返しつつ ok と分ける（一覧だけで気付けるように）
     return finish("partial" if errors else "ok_with_issues" if issues else "ok", finals, errors,
                   {"model": model, "api_mode": api_mode, "stages": stages, "issues": issues,
                    "design_observations": {subject.key: block for subject, block, _, _ in best if block}})
 
 
-def _structure_check(plan: Plan, finals: list[Path], out_dir: Path, vision: Vision) -> dict[str, Any]:
-    """``--tripo-check``: 完成画像を Tripo で 3D にし、手足が形の外へ出ていないかを記録する（#25）。
-
-    記録だけで、やり直しや ok / ok_with_issues の判定には使わない。合同の絵は 1 枚に複数の形が入るので対象外。
-    """
-    if plan.joint:
-        print("[INFO] Tripo の構造確認は 1 体の実行だけで行います。合同の絵では省きました。")
-        return {}
+def _structure_check(plan: Plan, finals: list[Path], out_dir: Path, vision: Vision,
+                     members: list[tuple[str, dict[str, Any], Path]]) -> dict[str, Any]:
+    """採用された清書ごとに構造を記録する。再生成や完成ステータスには使わない。"""
     from ..tripo import structure
     results: dict[str, Any] = {}
     for path in finals:
         print(f"[INFO] Tripo: {path.name} を 3D にして、手足が形の外へ出ていないかを確かめます。")
-        found = results[path.name] = structure.check(path, spec=plan.subjects[0].spec, out_dir=out_dir, vision=vision)
+        if plan.joint:
+            found = structure.check_joint(path, members, out_dir, vision)
+        else:
+            found = structure.check(path, spec=plan.subjects[0].spec, out_dir=out_dir, vision=vision)
+        results[path.name] = found
         if found["skipped"]:
             print(f"[WARN] Tripo: {path.name} を確かめられませんでした: {found['error']}")
         elif found["outside"] or found["unclear"]:
@@ -1031,8 +1042,6 @@ def _plan_warnings(plan: Plan) -> list[str]:
             warnings.append(f"{subject.character['name_ja']} は参照画像なしで生成します。")
     if plan.joint and any(image["kind"] == "markup" for image in plan.images):
         warnings.append("合同生成では、入力画像を清書（Stage 5）でだけ使います。赤入れが反映されたかの検査は行いません。")
-    if plan.args.tripo_check and (plan.joint or plan.args.quick):
-        warnings.append("--tripo-check は 1 体の 5 段階の実行だけで行います。この実行では省きます。")
     return warnings
 
 
@@ -1057,6 +1066,8 @@ def describe_plan(plan: Plan) -> dict[str, Any]:
         "provider": args.provider, "layout": args.layout, "composition": args.composition, "aspect": plan.aspect,
         "retry_of": plan.retry_of, "iteration": plan.iteration or None, "revisions": plan.revisions,
         "max_generated_images": plan.max_generated_images,
+        "tripo_check": bool(args.tripo_check and not args.quick),
+        "tripo_note": plan.tripo_note,
         "warnings": _plan_warnings(plan),
         "subjects": [{"character": subject.character["name_ja"],
                       "shape": shape_label(subject.spec),
@@ -1131,6 +1142,8 @@ def _record_final_issues(report: FinalReview, found: dict[str, Any], name: str =
         elif issue.lstrip().startswith(("番号", "重複")):
             duplicate = "重複" in issue or re.search(r"「[^」]+」が\s*\d+\s*(?:か所|箇所)", issue)
             category = "番号の重複" if duplicate else "番号"
+        elif issue.lstrip().startswith(laterality.PREFIXES):
+            category = "左右反転"
         elif issue.lstrip().startswith("配色"):
             category = "配色"
         else:
@@ -1182,6 +1195,8 @@ def run(argv: list[str] | None = None, *, ask: Callable[..., dict[str, Any]] | N
         print(f"[INFO] {interpretation['note']}")
     for warning in _plan_warnings(plan):
         print(f"[WARN] {warning}")
+    if args.dry_run and plan.tripo_note:
+        print(f"[INFO] Tripo: {plan.tripo_note}")
     model = "injected" if hooks.get("generate") else _provider(args.provider)[2]
     print(f"[INFO] {plan.label}（{args.layout} / {args.provider} / {model}）")
     if args.quick:

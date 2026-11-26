@@ -13,6 +13,7 @@ import json
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
@@ -29,7 +30,7 @@ _JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 32
 
 def _run(argv, **hooks):
     out, err = io.StringIO(), io.StringIO()
-    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+    with patch.dict("os.environ", {"TRIPO_API_KEY": ""}), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         try:
             code = shape_pipeline.run(argv, **hooks)
         except SystemExit as exit_:  # argparse の使い方エラー
@@ -42,8 +43,18 @@ def test_dry_run_prints_prompt_and_writes_nothing():
         code, out, _ = _run(["--badge", "57", "--mode", "4", "--out", tmp, "--dry-run"])
         assert code == 0 and not list(Path(tmp).iterdir())
     for expected in ("57(イズナ)", "Mode 04 真球", "7 tails in total", "Arabic numeral '57'",
-                     "参照1:", "変形前: 身長 152 cm", "約 106.4 cm"):
+                     "参照1:", "変形前: 身長 152 cm", "約 106.4 cm", "本人の右側", "背面"):
         assert expected in out, expected
+
+
+def test_inspection_describes_body_relative_sides_only_when_specified():
+    character = {"appearance_details": ["armband on character's Right shoulder"], "tails": [], "palette": [],
+                 "immutable_constraints": []}
+    inspection = "\n".join(correction_generator._identity_lines(character))
+    assert "本人の右側" in inspection and "体を画面の右へ向け" not in inspection
+    assert "体を画面の右へ向け" not in "\n".join(prompt_builder._keep_block(character))
+    character["appearance_details"] = ["bright armband"]
+    assert "本人の右側" not in "\n".join(correction_generator._identity_lines(character))
 
 
 def test_corefolder_prompt_uses_corefolder_references_and_no_humanoid_outfit():
@@ -1054,6 +1065,69 @@ def test_canva_finishing_runs_only_with_this_repos_own_token():
             os.environ.pop(key, None)
             if value is not None:
                 os.environ[key] = value
+
+
+def test_shape_and_side_findings_redraw_rough_and_final():
+    side = "左右反転: 腕章を画面右から左へ"
+    mixed = {**_SEVERE, "violations": [side]}
+    vision = _fake_vision([mixed])
+    vision.recheck = {**_OK, "violations": [side]}
+    vision.final = [mixed, _OK]
+    painter = _FakeGenerator()
+    with tempfile.TemporaryDirectory() as tmp:
+        code, out, _ = _run(["--badge=57", "--mode=4", "--rough-count=1", "--skip-canva", "--out", tmp],
+                            generate=painter, vision=vision)
+        assert code == 0, out
+        (run_dir,) = Path(tmp).iterdir()
+        (rough,) = json.loads((run_dir / "stage4_correct" / "analysis_log.json").read_text("utf-8"))
+        assert rough["action"] == "regenerated" and rough["recheck"]["violations"] == [side]
+        assert "side_edit_check" not in rough
+    assert len(painter.calls) == 4
+    redraw, final, retry = painter.calls[1:]
+    assert side in redraw["prompt"] and side in final["prompt"]
+    assert "[清書のやり直し]" in retry["prompt"] and side in retry["prompt"]
+    assert _SEVERE["shape_issues"][0] in retry["prompt"]
+
+
+def test_side_edit_final_uses_original_and_only_keeps_verified_local_edit():
+    flagged = {**_OK, "violations": ["左右反転: 腕章を画面右から左へ"]}
+    for localized in (True, False):
+        base = _fake_vision([_OK])
+        base.final = [flagged, _OK]
+        painter = _FakeGenerator()
+
+        def inspect(text, images):
+            if "左右の部分修正の比較" in text:
+                assert images[0][1].name.endswith("_01.png") and "_retry_" in images[1][1].name
+                return {"sides_correct": True, "rest_preserved": localized}
+            return base(text, images)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, _ = _run(["--badge=57", "--mode=4", "--rough-count=1", "--skip-canva", "--out", tmp],
+                                generate=painter, vision=inspect)
+            assert code == 0, out
+            (run_dir,) = Path(tmp).iterdir()
+            meta = json.loads((run_dir / "run_meta.json").read_text("utf-8"))
+        retry = meta["stages"]["stage5"]["retries"][0]
+        assert retry["method"] == "side_edit" and ("_retry_" in retry["kept"]) == localized
+        edit = painter.calls[-1]
+        assert edit["references"][0]["path"].name == retry["from"]
+        assert "画面の左" in edit["prompt"] and "腕章" in edit["prompt"]
+
+
+def test_side_edit_rough_keeps_original_on_inconclusive_comparison():
+    base = _fake_vision([{**_OK, "violations": ["左右反転：腕章"]}])
+    def inspect(text, images):
+        if "左右の部分修正の比較" in text:
+            raise ProviderError("判定不能")
+        return base(text, images)
+    with tempfile.TemporaryDirectory() as tmp:
+        code, out, _ = _run(["--badge=57", "--mode=4", "--rough-count=1", "--skip-canva", "--out", tmp],
+                            generate=_FakeGenerator(), vision=inspect)
+        assert code == 0, out
+        (run_dir,) = Path(tmp).iterdir()
+        (entry,) = json.loads((run_dir / "stage4_correct" / "analysis_log.json").read_text("utf-8"))
+        assert entry["action"] == "kept_after_rejected_edit" and not entry["side_edit_check"]["accepted"]
 
 
 if __name__ == "__main__":

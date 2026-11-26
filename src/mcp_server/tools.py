@@ -56,6 +56,9 @@ def build_argv(params: dict[str, Any]) -> list[str]:
     """ツール入力（キーは CLI の引数名のアンダースコア表記）を引数リストにする。"""
     argv: list[str] = []
     for key, value in params.items():
+        if key == "tripo_check" and value is False:
+            argv.append("--no-tripo-check")
+            continue
         if key == "subjects":            # [{"id": "85", "mode": 0}, {"id": "26", "object": "ベッド", "parts": {…}}]
             argv += _subjects_argv(value) if value else []
             continue
@@ -167,7 +170,7 @@ def iterate_argv(run_id: str, revisions: list[str], overrides: dict[str, Any],
     if not previous:
         raise ValueError(f"実行 {run_id} には元の指定が記録されていないため、改稿の起点にできません。")
     # --tripo-check は課金を伴うので、前回の指定を黙って引き継がない（毎回 tripo_check で選ぶ）
-    previous = _without(previous, flags=("--quick", "--dry-run", "--tripo-check"),
+    previous = _without(previous, flags=("--quick", "--dry-run", "--tripo-check", "--no-tripo-check"),
                         options=("--images", "--iterate-from", "--revisions", "--retry-of", "--overrides"))
     previous, record = apply_changes(previous, changes or {}, subject_changes)
     return previous + build_argv({"iterate_from": name, "revisions": revisions, **overrides,

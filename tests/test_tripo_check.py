@@ -49,7 +49,7 @@ def test_tripo_check_records_limbs_outside_without_changing_the_result():
     try:
         vision = _with_tripo(_fake_vision([_OK, _OK, _OK]), {"outside": ["球の下に足が 2 つ出ている"], "unclear": False})
         with tempfile.TemporaryDirectory() as tmp:
-            code, out, _ = _run(["--badge", "57", "--mode", "4", "--out", tmp, "--skip-canva", "--tripo-check"],
+            code, out, _ = _run(["--badge", "57", "--mode", "4", "--out", tmp, "--skip-canva"],
                                 generate=_FakeGenerator(), vision=vision)
             (run_dir,) = Path(tmp).iterdir()
             meta = json.loads((run_dir / "run_meta.json").read_text(encoding="utf-8"))
@@ -68,12 +68,12 @@ def test_tripo_check_records_limbs_outside_without_changing_the_result():
     assert "腕は胴体へ収納" in asked["text"] and "脚は胴体へ収納" in asked["text"] and "イズナ" not in asked["text"]
 
 
-def test_tripo_is_not_called_without_the_flag():
+def test_no_tripo_check_skips_the_task():
     calls, original = [], structure.build_3d
     structure.build_3d = _fake_build(calls)
     try:
         with tempfile.TemporaryDirectory() as tmp:
-            code, _, _ = _run(["--badge", "57", "--mode", "4", "--out", tmp, "--skip-canva"],
+            code, _, _ = _run(["--badge", "57", "--mode", "4", "--out", tmp, "--skip-canva", "--no-tripo-check"],
                               generate=_FakeGenerator(), vision=_fake_vision([_OK, _OK, _OK]))
             (run_dir,) = Path(tmp).iterdir()
             meta = json.loads((run_dir / "run_meta.json").read_text(encoding="utf-8"))
@@ -98,9 +98,62 @@ def test_check_skips_kept_limbs_and_survives_tripo_failures():
     assert failed["skipped"] is True and "401 Unauthorized" in failed["error"]
 
 
-def test_dry_run_warns_that_quick_runs_skip_the_tripo_check():
+def test_dry_run_explains_that_quick_runs_skip_the_tripo_check():
     code, out, _ = _run(["--badge", "57", "--mode", "4", "--quick", "--tripo-check", "--dry-run"])
-    assert code == 0 and "--tripo-check は 1 体の 5 段階の実行だけで行います" in out
+    assert code == 0 and "[INFO] Tripo: --quick では Tripo の構造検査を省きます" in out
+
+
+def test_low_balance_skips_model_and_vision():
+    from unittest.mock import AsyncMock, Mock, patch
+
+    client = AsyncMock()
+    client.get_balance.return_value.balance = 19
+    client.__aenter__.return_value = client
+    vision = Mock()
+    with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", {"TRIPO_API_KEY": "test-only"}), patch("tripo3d.TripoClient", return_value=client):
+        result = structure.check(Path(tmp) / "final.png", spec=_SPHERE, out_dir=Path(tmp), vision=vision)
+    assert result["skipped"] and "20" in result["error"]
+    client.image_to_model.assert_not_awaited()
+    vision.assert_not_called()
+
+
+def test_joint_42_58_uses_one_model_and_checks_each_selected_rough():
+    from unittest.mock import patch
+
+    calls, roughs = [], []
+    base = _fake_vision([_OK, _OK])
+
+    def inspect(prompt, images):
+        if "3 枚目は対象1体の採用ラフ" in prompt:
+            roughs.append(images[2][1])
+            if len(roughs) == 1:
+                return {"outside": ["手"], "unclear": False}
+            return {}  # 58を判定できなかった場合も42の結果は残す
+        return base(prompt, images)
+
+    with tempfile.TemporaryDirectory() as tmp, patch.object(structure, "build_3d", _fake_build(calls)):
+        code, out, _ = _run(["--joint=42:0,58:0", "--rough-count=1", "--out", tmp, "--skip-canva"],
+                            generate=_FakeGenerator(), vision=inspect)
+        assert code == 0, out
+        (run_dir,) = Path(tmp).iterdir()
+        report = json.loads((run_dir / "run_meta.json").read_text("utf-8"))["stages"]["stage5"]["structure"]
+        entry = report["joint_01.png"]
+    assert calls == ["joint_01.png"] and len(roughs) == 2
+    assert "char_NumberTales-42_01" in roughs[0].parts and "char_NumberTales-58_02" in roughs[1].parts
+    first, second = entry["members"].values()
+    assert first["outside"] == ["手"] and second["skipped"] and entry["unclear"]
+
+
+def test_joint_with_no_target_limbs_spends_no_credits():
+    from unittest.mock import Mock
+
+    build = Mock()
+    kept = {"limbs": {"arms": "keep", "legs": "keep"}}
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp)
+        report = structure.check_joint(path, [("42", kept, path), ("58", kept, path)], path, Mock(), build)
+    assert report["skipped"] and len(report["members"]) == 2
+    build.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -27,6 +27,8 @@ def load_references(references: list[dict[str, Any]]) -> list[tuple[dict[str, An
     for ref in references:
         result = load_reference_bytes(ref["path"])
         if result is None:
+            if ref.get("required"):
+                raise ProviderError(f"部分修正の起点画像を読めません: {ref['rel']}")
             print(f"[WARN] 参照画像を読めないため添付しません: {ref['rel']}")
             continue
         loaded.append((ref, result[0], result[1]))

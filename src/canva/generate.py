@@ -19,6 +19,7 @@ import base64
 import json
 import os
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -27,6 +28,10 @@ from ..utils.provider import ProviderError
 
 _API_BASE = "https://api.canva.com/rest/v1"
 TOKEN_ENV = "SHAPECHANGE_CANVA_ACCESS_TOKEN"
+
+
+class CanvaLimitError(ProviderError):
+    """Canva's usage limit prevents further exports in this run."""
 
 
 def access_token() -> str:
@@ -98,6 +103,8 @@ def export_via_canva(image: Path, out_dir: Path, title: str) -> list[Path]:
     except ProviderError:
         raise
     except Exception as err:  # noqa: BLE001 — HTTP・JSON の失敗をまとめて報告する
+        if isinstance(err, urllib.error.HTTPError) and err.code in (402, 429):
+            raise CanvaLimitError(f"Canva の利用制限 (HTTP {err.code})") from err
         if getattr(err, "code", None) == 401:
             raise ProviderError(
                 "Canva のアクセストークンが失効しています。shapechange_refresh_canva_token か "

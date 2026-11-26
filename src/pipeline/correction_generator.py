@@ -37,9 +37,10 @@ from ..shape import cues as cue_rules
 from ..shape import objects
 from ..shape.modes import appendage_text, is_sheet, limb_text
 from ..utils.provider import GenerationResult, ProviderError
+from . import laterality
 from .design_reference import Vision, observation_block
 from .input_images import for_stage
-from .prompt_builder import state_lines
+from .prompt_builder import side_lines, state_lines
 
 Generator = Callable[..., GenerationResult]
 #: 添付する参照の並びから、作画指定のプロンプトを組む関数。
@@ -67,7 +68,7 @@ def _identity_lines(character: dict[str, Any]) -> list[str]:
         identity.append(f"- 配色: {' / '.join(character['palette'])}")
     if not identity:
         identity.append("- 文字の設定資料が少ないキャラクター。公式画像と下の観察を基準にする。")
-    return identity
+    return identity + side_lines(character)
 
 
 def _marking_text(character: dict[str, Any]) -> str:
@@ -229,7 +230,7 @@ def _object_inspection_prompt(character: dict[str, Any], spec: dict[str, Any], d
         "次の JSON だけを返してください（各配列は日本語の短い文。問題が無ければ空配列）:\n"
         '{"shape_issues": [], "violations": [], "missing": [], "composition_issues": []}',
     ]
-    return "\n\n".join(part for part in parts if part)
+    return "\n\n".join(part for part in [*parts, laterality.INSPECT] if part)
 
 
 def _inspection_prompt(character: dict[str, Any], spec: dict[str, Any], layout: str, amount: float,
@@ -304,7 +305,7 @@ def _inspection_prompt(character: dict[str, Any], spec: dict[str, Any], layout: 
         "次の JSON だけを返してください（各配列は日本語の短い文。問題が無ければ空配列）:\n"
         '{"shape_issues": [], "violations": [], "missing": [], "composition_issues": []}',
     ]
-    return "\n\n".join(part for part in parts if part)
+    return "\n\n".join(part for part in [*parts, laterality.INSPECT] if part)
 
 
 def inspect_joint_member(image: Path, *, character: dict[str, Any], spec: dict[str, Any], design: dict[str, Any],
@@ -394,7 +395,7 @@ _RETRY_PREFIXES = {
     "composition_issues": ("赤入れ未反映", "赤入れの印"),
     # 尾の本数の指摘は _pop_tail_counts が tail_counts へ移すので、ここに残る「尾」は配置などの指摘だけ
     "missing": ("尾", "番号", "重複", "配色"),
-    "violations": ("番号", "重複", "配色"),
+    "violations": ("番号", "重複", "配色", *laterality.PREFIXES),
 }
 
 
@@ -656,6 +657,7 @@ def correct_roughs(
     for index, rough in enumerate(roughs, start=1):
         analysis = inspect_rough(rough, inspection, official, vision, character, layout, markup, spec, target)
         fix, must = _issue_lines(analysis)
+        sides = [issue for issue in analysis["violations"] if issue.lstrip().startswith(laterality.PREFIXES)]
         issue_count = len(fix) + len(must)
         entry: dict[str, Any] = {"rough_index": index, "file": rough.name, **analysis, "action": "passed"}
         result_path = rough
@@ -684,6 +686,9 @@ def correct_roughs(
                         *[ref for ref in stage4 if ref.get("official")][:2],
                         *[ref for ref in stage4 if not ref.get("official")]]
                 text = _fix_prompt(character, spec, layout, amount, refs, notes)
+                if sides:
+                    refs[0]["required"] = True
+                    text += "\n" + laterality.EDIT
             try:
                 draw = generator if severe else (editor or generator)
                 made = draw(text, references=refs, out_dir=stage_dir, stem=stem, aspect=aspect, count=1)
@@ -701,9 +706,22 @@ def correct_roughs(
             # 作り直しは最初から描いた絵なので、元のラフより悪くなることもある
             final = inspect_rough(result_path, inspection, official, vision, character, layout, markup, spec, target)
             entry["recheck"] = final
-            print(f"[INFO] Stage 4: ラフ {index} の{'修正' if entry['action'] == 'corrected' else '作り直し'}を再検査"
-                  + ("できませんでした" if final["skipped"] else
-                     f" → 指摘 {_rank(entry, final)[1]} 件"))
+            side_edit = entry["action"] == "corrected" and bool(sides)
+            if side_edit:
+                eligible = (not final["skipped"] and not (final.get("measurements") or {}).get("error")
+                            and not any(v.lstrip().startswith(laterality.PREFIXES) for v in final["violations"])
+                            and all(len(final[k]) <= len(analysis[k]) for k in _ISSUE_KEYS))
+                check = laterality.check_edit(rough, result_path, sides, vision) if eligible else {"accepted": False}
+                entry["side_edit_check"] = check
+                if not check["accepted"]:
+                    corrected.remove(result_path)
+                    passed.append(rough)
+                    entry["action"] = "kept_after_rejected_edit"
+                    result_path, final = rough, analysis
+            result_note = "未確認" if final["skipped"] else f"指摘 {_rank(entry, final)[1]} 件"
+            print(f"[INFO] Stage 4: ラフ {index} の再検査後に採用した画像: {result_path.name}（{result_note}）")
+            if side_edit:
+                entry["kept"] = result_path.name
         if not final["skipped"]:
             remaining[result_path] = final_issues(final)
         ranked.append((_rank(entry, final), result_path))
