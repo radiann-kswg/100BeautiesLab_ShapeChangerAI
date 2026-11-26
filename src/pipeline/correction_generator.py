@@ -101,6 +101,21 @@ def checklist(character: dict[str, Any], spec: dict[str, Any]) -> list[tuple[str
     return items
 
 
+#: 尾の本数は、検査の指摘（修正・並べ替え・清書のやり直しのきっかけ）にしない。gpt-4o は扇状に重なった尾をまとめて
+#: 「1 本」と数え、同じ絵（平均差 0.7/255）を 1 本・5 本と数え分けた（2026-11-26 の 57 の真球。#25）。
+#: 数えた本数は ``tail_counts`` に記録し、依頼者が画像で確かめる
+_TAIL_COUNT_RULE = "尾の本数は数えない（別に数えて記録する）。"
+
+
+def _pop_tail_counts(result: dict[str, Any]) -> list[str]:
+    """検査が自分で書いた尾の本数の指摘を ``missing`` から抜き出す（指示しても書くことがある）。配置の指摘は残す。"""
+    # ponytail: 「尾」で始まり「本」を含む文を本数の指摘とみなす。言い回しが変わったら取りこぼす
+    moved = [item for item in result["missing"]
+             if item.lstrip().startswith("尾") and "本" in item and not item.lstrip().startswith("尾: 配置")]
+    result["missing"] = [item for item in result["missing"] if item not in moved]
+    return moved
+
+
 #: 照合表の項目のうち、違いを形状の指摘・設定違反として扱うもの（ほかは識別特徴の欠落として missing へ）
 _CHECK_KEY = {"腕": "shape_issues", "脚": "shape_issues", "番号": "violations", "描き足し": "violations"}
 
@@ -195,10 +210,10 @@ def _object_inspection_prompt(character: dict[str, Any], spec: dict[str, Any], d
     face_rule = ("顔が無い、顔立ちや瞳の色が公式画像と違う場合は「顔: 〜」" if face == "keep"
                  else "顔が描かれていれば「顔: 描かない指定」")
     check_tail = not cue_rules.is_scene(spec) or cue_rules.has(spec, "tail")
-    appendage_rule = "耳や尾" if check_tail else "耳"
-    appendage_rule += "の種類・本数が設定と違う場合に「〜: 設定ではどうか」の形で入れる。"
+    appendage_rule = "耳の種類・本数" + ("や尾の種類" if check_tail else "")
+    appendage_rule += "が設定と違う場合に「〜: 設定ではどうか」の形で入れる。" + _TAIL_COUNT_RULE
     if not check_tail:
-        appendage_rule += "尾の本数は、手がかりに選んでいないので確認しない。"
+        appendage_rule += "尾は手がかりに選んでいないので確認しない。"
     composition_rule = (
         "見切れ、破綻した描写を入れる。場面の周囲にある物の個数は問題にしない。"
         if cue_rules.is_scene(spec) else "見切れ、物が 2 つ以上描かれている、破綻した描写を入れる。"
@@ -265,7 +280,7 @@ def _inspection_prompt(character: dict[str, Any], spec: dict[str, Any], layout: 
     if amount < 1.0:
         shape.append(f"- この絵は変形の途中（変形量 約 {round(amount * 100)}%）: {spec['midway_ja']}")
     check_tail = not cue_rules.is_scene(spec) or cue_rules.has(spec, "tail")
-    tail_rule = "尾は見えている本数を数え、設定の本数を確認できなければ入れる。" if check_tail else (
+    tail_rule = "尾は種類と付き方を見る。" + _TAIL_COUNT_RULE if check_tail else (
         "尾は手がかりに選んでいないので、本数を確認しない。"
     )
     composition_rule = (
@@ -338,6 +353,7 @@ def inspect_joint_member(image: Path, *, character: dict[str, Any], spec: dict[s
         return {key: [] for key in _ISSUE_KEYS} | {"skipped": True, "error": str(err)}
     found: dict[str, Any] = {key: [str(v) for v in raw[key] if v] for key in _ISSUE_KEYS}
     _check_issues(raw, found)
+    found["tail_counts"] = _pop_tail_counts(found)
     found["skipped"] = False
     return found
 
@@ -401,7 +417,7 @@ _MEASURE_PROMPT = (
 #: 清書をやり直さず、消したブーツと大きな番号が完成画像に残った。
 _RETRY_PREFIXES = {
     "composition_issues": ("赤入れ未反映", "赤入れの印"),
-    "missing": ("尾", "番号", "重複"),
+    "missing": ("番号", "重複"),
     "violations": ("番号", "重複"),
 }
 
@@ -424,6 +440,8 @@ def _measured_issues(measured: dict[str, Any], character: dict[str, Any], result
                      spec: dict[str, Any] | None = None) -> None:
     """数えさせた値を設定と照合し、食い違いを指摘に加える（1 体だけを描く絵が対象）。
 
+    尾の本数の食い違いは指摘にせず、``tail_counts`` に記録だけを残す（:data:`_TAIL_COUNT_RULE`）。
+
     物品化では、耳と尾の形を保つ指定のときだけ尾を照合し、体数は照合しない（顔の無い物は 0 体と数えられる）。
     場面に溶け込む構図では、尾を手がかりに選んだときだけ尾を照合し（選ばなければ隠れてよい）、体数は照合しない
     （周りの同じ種類の物まで数えられる）。
@@ -443,7 +461,7 @@ def _measured_issues(measured: dict[str, Any], character: dict[str, Any], result
         # 多いときに「すべての先端が見えるように」と頼むと、5 本の絵に 4 本を描き足させる（2026-11-26 の 24）
         fix = (f"{expected} 本すべての先端が見えるように描く" if len(tips) < expected
                else f"余分な尾を消して {expected} 本にする")
-        result["missing"].append(
+        result.setdefault("tail_counts", []).append(
             f"尾: 先端が見えているのは {len(tips)} 本（{where or 'なし'}）。設定は {expected} 本なので、{layout}{fix}")
     numbers: dict[str, list[str]] = {}
     for item in measured.get("numbers") or [] if not scene else []:   # 場面の物（カードなど）の数字は数えない
@@ -487,6 +505,7 @@ def inspect_rough(image: Path, prompt: str, official: list[dict[str, Any]], visi
     _check_issues(raw, result)
     measured = _measure(image, vision) if layout == "single" else {}
     _measured_issues(measured, character, result, spec)
+    result["tail_counts"] = result.get("tail_counts", []) + _pop_tail_counts(result)
     result["measurements"] = measured
     result["overall_ok"] = not any(result[key] for key in _ISSUE_KEYS)
     result["skipped"] = False
@@ -506,6 +525,7 @@ def inspect_final(image: Path, *, character: dict[str, Any], spec: dict[str, Any
     prompt = _inspection_prompt(character, spec, layout, amount, design, bool(official), bool(markup), bool(target))
     analysis = inspect_rough(image, prompt, official, vision, character, layout, markup, spec, target)
     found: dict[str, Any] = {key: analysis[key] for key in _ISSUE_KEYS}
+    found["tail_counts"] = analysis.get("tail_counts", [])
     found["skipped"] = analysis["skipped"]
     if analysis.get("error"):
         found["error"] = analysis["error"]
@@ -514,7 +534,7 @@ def inspect_final(image: Path, *, character: dict[str, Any], spec: dict[str, Any
     error = analysis.get("error") or (analysis.get("measurements") or {}).get("error")
     found["unverified"] = bool(error)
     if error:
-        found["missing"].append(f"未確認: 検査の一部ができなかったため、尾の本数・番号・体数を確かめていない。"
+        found["missing"].append(f"未確認: 検査の一部ができなかったため、番号・体数を確かめていない。"
                                 f"画像で数えて確かめる（{error}）")
     return found
 

@@ -44,8 +44,8 @@ def test_final_is_redrawn_for_markup_tail_and_number_findings_but_not_for_others
              "composition_issues": ["赤入れ未反映: 座面の下のブーツが残っている", "左端が見切れている"],
              "missing": ["尾: 先端が見えているのは 4 本", "手がかり: 前髪のハート"],
              "violations": ["番号: 「63」が 2 か所", "蛇足: 羽"]}
-    assert correction_generator.retry_issues(found) == [
-        "赤入れ未反映: 座面の下のブーツが残っている", "尾: 先端が見えているのは 4 本", "番号: 「63」が 2 か所"]
+    # 尾の本数は、やり直しのきっかけにしない（数え上げが当てにならない。#25）
+    assert correction_generator.retry_issues(found) == ["赤入れ未反映: 座面の下のブーツが残っている", "番号: 「63」が 2 か所"]
     assert correction_generator.retry_issues({**_EMPTY, "violations": ["蛇足: 羽"]}) == []
 
     # 赤入れの指摘が出た清書は 1 回だけやり直し、指摘が減ればそちらを採る
@@ -79,7 +79,7 @@ def test_tail_tips_are_listed_with_positions_and_the_layout_reaches_prompt_and_i
     result = {"missing": [], "composition_issues": [], "violations": []}
     correction_generator._measured_issues({"tail_tips": [{"position": "左"}, {"position": "右下"}]},
                                           {"tail_count": 6}, result, spec)
-    assert result["missing"] == ["尾: 先端が見えているのは 2 本（左、右下）。設定は 6 本なので、配置は「左に 3 本、"
+    assert result["missing"] == [] and result["tail_counts"] == ["尾: 先端が見えているのは 2 本（左、右下）。設定は 6 本なので、配置は「左に 3 本、"
                                  "右上に 1 本、右の壁際に 2 本」のとおりにし、6 本すべての先端が見えるように描く"]
     assert "髪の房・リボン・衣装の飾り・物の房飾りは尾に入れない" in correction_generator._MEASURE_PROMPT
 

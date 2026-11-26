@@ -138,16 +138,16 @@ def test_object_inspection_does_not_count_scene_objects_or_unselected_tails():
     inspection = correction_generator._object_inspection_prompt(character, spec, {}, False, False, False)
     assert "場面の周囲にある物の個数は問題にしない" in inspection
     assert "物が 2 つ以上描かれている" not in inspection
-    assert "尾の本数は、手がかりに選んでいないので確認しない" in inspection
+    assert "尾は手がかりに選んでいないので確認しない" in inspection
 
     spec = cues.apply(build_object_spec("ソファ"), "scene", ["face", "tail"])
     inspection = correction_generator._object_inspection_prompt(character, spec, {}, False, False, False)
-    assert "尾の種類・本数が設定と違う場合" in inspection
-    assert "尾の本数は、手がかりに選んでいないので確認しない" not in inspection
+    assert "耳の種類・本数や尾の種類が設定と違う場合" in inspection and "尾の本数は数えない" in inspection
+    assert "尾は手がかりに選んでいないので確認しない" not in inspection
 
     spec = cues.apply(build_object_spec("ソファ"), "showcase", ["face", "palette"])
     inspection = correction_generator._object_inspection_prompt(character, spec, {}, False, False, False)
-    assert "耳や尾の種類・本数が設定と違う場合" in inspection
+    assert "耳の種類・本数や尾の種類が設定と違う場合" in inspection
 
 
 def test_measured_counts_respect_the_scene_and_the_tail_cue():
@@ -157,7 +157,7 @@ def test_measured_counts_respect_the_scene_and_the_tail_cue():
     scene = cues.apply(build_object_spec("ソファ"), "scene", ["face", "tail"])
     result = {"missing": [], "composition_issues": [], "violations": []}
     correction_generator._measured_issues(measured, character, result, scene)
-    assert result["missing"] and result["composition_issues"] == []          # 尾は手がかり。体数は数えない
+    assert result["tail_counts"] and result["composition_issues"] == []     # 尾は手がかり（本数は記録だけ）。体数は数えない
     assert result["violations"] == []                                        # 場面の物（カード）の数字は重複に数えない
     hidden = cues.apply(build_object_spec("ソファ"), "scene", ["face"])
     result = {"missing": [], "composition_issues": [], "violations": []}

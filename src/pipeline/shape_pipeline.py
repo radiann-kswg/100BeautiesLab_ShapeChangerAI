@@ -952,6 +952,13 @@ def execute(
     else:
         issues = {path.name: final_issues(inspected[path.name]) for path in stage5["synth"]
                   if path.name in inspected and final_issues(inspected[path.name])}
+        # 尾の本数は検査の指摘にしない（数え上げが当てにならない。#25）。数えた結果は依頼者が画像で確かめる
+        counts = {path.name: inspected[path.name]["tail_counts"] for path in stage5["synth"]
+                  if inspected.get(path.name, {}).get("tail_counts")}
+        if counts:
+            summary["tail_counts"] = counts
+            print("[INFO] 尾の本数は自動では判断しません。数え上げの記録（当てにならないことがあります）: "
+                  + " / ".join(f"{name}: {'、'.join(items)}" for name, items in counts.items()))
     stages["stage5"]["inspection"] = summary["final_inspection"] = inspected
     if stage5["retries"]:
         stages["stage5"]["retries"] = summary["final_retries"] = stage5["retries"]

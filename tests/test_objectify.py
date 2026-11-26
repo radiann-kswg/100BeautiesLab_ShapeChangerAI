@@ -181,10 +181,10 @@ def test_tail_count_is_checked_only_when_the_tail_keeps_its_form():
         result = {"missing": [], "composition_issues": [], "violations": []}
         correction_generator._measured_issues(measured, character, result,
                                               build_object_spec("ソファ", appendages=appendages))
-        assert bool(result["missing"]) is tails_reported and result["composition_issues"] == []
+        assert bool(result.get("tail_counts")) is tails_reported and result["composition_issues"] == []
     result = {"missing": [], "composition_issues": [], "violations": []}
     correction_generator._measured_issues(measured, character, result)          # 形状の変形は、これまでどおり
-    assert result["missing"] and result["composition_issues"]
+    assert result["tail_counts"] and result["missing"] == [] and result["composition_issues"]
 
 
 def test_connector_arguments_carry_the_object_and_its_face():
