@@ -22,7 +22,7 @@ from src.utils.provider import ProviderError  # noqa: E402
 _PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
 )
-_ENV_KEYS = ("OPENAI_API_KEY", "GPT_MODEL", "OPENAI_IMAGE_MODEL", "OPENAI_IMAGE_QUALITY", "DALLE_MODEL",
+_ENV_KEYS = ("OPENAI_API_KEY", "GPT_MODEL", "SHAPECHANGE_VISION_MODEL", "OPENAI_IMAGE_MODEL", "OPENAI_IMAGE_QUALITY", "DALLE_MODEL",
              "GEMINI_API_KEY", "GEMINI_IMAGE_MODEL", "GEMINI_REFERENCE_MODEL", "GEMINI_IMAGE_SLEEP")
 
 
@@ -143,7 +143,7 @@ def test_vision_sends_labelled_images_and_requires_a_json_object():
     from src.openai import vision
 
     calls: list = []
-    answers = ['{"observations": ["尾は 7 本"]}', '["not", "an", "object"]']
+    answers = ['{"observations": ["尾は 7 本"]}', '["not", "an", "object"]', '{}', '{}']
 
     class Completions:
         def create(self, **kwargs):
@@ -164,7 +164,15 @@ def test_vision_sends_labelled_images_and_requires_a_json_object():
                 pass
             else:
                 raise AssertionError("JSON オブジェクトでない応答が通った")
-        assert calls[0]["temperature"] == 0 and len(calls) == 2     # JSON の配列は断りではないので聞き直さない
+        # 既定は gpt-6.2-sol で、temperature=0 を受け付けないので付けない。JSON の配列は断りではないので聞き直さない
+        assert "temperature" not in calls[0] and len(calls) == 2
+        # このリポジトリ用の SHAPECHANGE_VISION_MODEL だけを読み、GeneratorsAI と同じ名前の GPT_MODEL は読まない
+        with tempfile.TemporaryDirectory() as tmp, _Env(OPENAI_API_KEY="k", GPT_MODEL="gpt-4o"):
+            vision.ask_json("見て", [("公式画像", _reference(Path(tmp))[0]["path"])])
+        with tempfile.TemporaryDirectory() as tmp, _Env(OPENAI_API_KEY="k", SHAPECHANGE_VISION_MODEL="gpt-4o"):
+            vision.ask_json("見て", [("公式画像", _reference(Path(tmp))[0]["path"])])
+        assert calls[2]["model"] == vision.DEFAULT_MODEL == "gpt-6.2-sol" and "temperature" not in calls[2]
+        assert calls[3]["model"] == "gpt-4o" and calls[3]["temperature"] == 0
         content = calls[0]["messages"][0]["content"]
         assert [part["type"] for part in content] == ["text", "text", "image_url"]
         assert content[1]["text"] == "公式画像" and content[2]["image_url"]["url"].startswith("data:image/png;base64,")

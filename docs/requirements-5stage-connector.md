@@ -11,7 +11,7 @@
 | Stage 1 | キャラクターデータと形状仕様から決定的にプロンプトを組む。LLM の推敲とランダムシーンは入れない |
 | Stage 2 | 公式設定画を Vision で観察する。失敗時は続行／中止の回答を待ち、無回答は中止 |
 | Stage 3 | Gemini でラフを生成。既定は単体 3 枚、合同は 1 体あたり 2 枚。Adobe の構図ガイドと SDXL は持ち込まない |
-| Stage 4 | OpenAI の `GPT_MODEL` で検査。形状と違反の指摘が 3 件以上なら作り直し、それ未満はラフを起点に修正。2026-11-25 に `--provider mixed` を足し、GeneratorsAI と同じく部分修正を GPT Image（失敗時は Gemini）、作り直しを Gemini に分けられるようにした。同日、57 の真球での比較を受けて既定を `mixed` にした |
+| Stage 4 | OpenAI の `SHAPECHANGE_VISION_MODEL`（2026-11-26 までは `GPT_MODEL`）で検査。形状と違反の指摘が 3 件以上なら作り直し、それ未満はラフを起点に修正。2026-11-25 に `--provider mixed` を足し、GeneratorsAI と同じく部分修正を GPT Image（失敗時は Gemini）、作り直しを Gemini に分けられるようにした。同日、57 の真球での比較を受けて既定を `mixed` にした |
 | Stage 5 | 検査を通ったラフから完成画像を清書（既定 1 枚）。Canva 仕上げは連携があれば行い、省略できる |
 | 単発生成 | `--quick` として残す。`--dry-run` は共通 |
 | 自然文 | 複数に読める形状語は代表の形状に決め打ちし、選んだ形状を返答に明記する |
@@ -252,7 +252,7 @@
 
 GeneratorsAI の Stage 4 は、軽い指摘をラフを起点にした GPT Image の部分修正（失敗したら Gemini）で、重い指摘を Gemini の作り直しで直す。`--provider mixed` で、この分担を形状変化絵にも使えるようにした。形状変化絵に特化した部分（決定的なプロンプト、形状の寸法、設定を知らせない数え方の検査、清書の検査とやり直し）は変えていない。
 
-- 分担: ラフ（Stage 3）・作り直し・清書（Stage 5）は Gemini。Stage 4 の部分修正と、`--quick` での加筆の起点の編集は GPT Image（`OPENAI_IMAGE_MODEL`）。観察と検査は従来どおり `GPT_MODEL`。
+- 分担: ラフ（Stage 3）・作り直し・清書（Stage 5）は Gemini。Stage 4 の部分修正と、`--quick` での加筆の起点の編集は GPT Image（`OPENAI_IMAGE_MODEL`）。観察と検査は従来どおり `GPT_MODEL`（2026-11-26 に、このリポジトリ用の `SHAPECHANGE_VISION_MODEL` へ移した）。
 - 既定は、下の比較を受けて同日に `mixed` へ変えた（CLI とコネクタの両方）。Stage 4 の部分修正の分だけ OpenAI の画像生成の費用が増える。Cloud Run には `OPENAI_API_KEY` が渡っているので、配置の設定は変えていない。以前と同じ動きにするには `--provider gemini`（コネクタは `provider: "gemini"`）を指定する。
 - 根拠: ローカルの `outputs/` に残る Stage 4 の記録（8 実行・ラフ 25 枚、すべて `gemini`）を集計した。修正 19 枚・通過 6 枚・作り直し 0 枚。指摘 24 件のうち 19 件が `missing`（大半は尾の先端の本数）で、形状の指摘と違反は合わせて 5 件。Stage 4 の仕事のほとんどが部分修正なので、ここを GPT Image へ回すのが併用の効き目の出る場所になる。
 - 比べるため、`analysis_log.json` の各ラフに修正に使ったモデル（`model`）を残す。修正後のラフは、当初は再検査しなかった（Stage 5 の清書の検査で見ていた）。42b4ed6 から、修正・作り直しの後にもう一度検査し、その結果で並べる（Issue #25 の 3）。

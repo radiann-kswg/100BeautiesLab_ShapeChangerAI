@@ -1,8 +1,9 @@
 """openai/vision.py — OpenAI の Vision で画像を読み、JSON で答えを受け取る。
 
 Stage 2（公式設定画の観察）と Stage 4（ラフの検査）が使う。同じ絵に同じ答えを返させるため temperature を 0 にし、
-断られたら、何の検査かを書き添えて 1 回だけ聞き直す（Issue #25 の 6）。モデルは GeneratorsAI と同じ
-``GPT_MODEL``（既定 gpt-4o）。失敗は例外で返し、黙って合格扱いにしない判断は呼び出し側が持つ。
+断られたら、何の検査かを書き添えて 1 回だけ聞き直す（Issue #25 の 6）。モデルはこのリポジトリ用の
+``SHAPECHANGE_VISION_MODEL``（既定 gpt-6.2-sol）。GeneratorsAI と同じ名前の ``GPT_MODEL`` は読まない。
+失敗は例外で返し、黙って合格扱いにしない判断は呼び出し側が持つ。
 """
 
 from __future__ import annotations
@@ -16,8 +17,10 @@ from typing import Any
 from ..utils.image_io import load_reference_bytes
 from ..utils.provider import ProviderError, require_api_key
 
-DEFAULT_MODEL = "gpt-4o"
-#: temperature を受け付けない推論モデルの接頭辞（GPT_MODEL で切り替えたとき用）
+#: 2026-11-26 に gpt-4o から替えた。手元の 12 体の比較で、gpt-4o は手足の突出を 1 件も拾えず、gpt-6.2-sol は
+#: 全部拾った（速さは同じくらい。Issue #25 の 3・4）
+DEFAULT_MODEL = "gpt-6.2-sol"
+#: temperature=0 を受け付けないモデルの接頭辞（既定の 1 だけ）
 _NO_TEMPERATURE = ("o1", "o3", "o4", "gpt-5", "gpt-6")
 #: 断られたときに書き添える説明。2026-11-26 の 2 回の実行で、検査と数え上げが 3 回断られた
 _RETRY_NOTE = (
@@ -27,7 +30,7 @@ _RETRY_NOTE = (
 
 
 def resolve_model() -> str:
-    return os.environ.get("GPT_MODEL") or DEFAULT_MODEL
+    return os.environ.get("SHAPECHANGE_VISION_MODEL") or DEFAULT_MODEL
 
 
 def ask_json(text: str, images: list[tuple[str, Path]]) -> dict[str, Any]:
