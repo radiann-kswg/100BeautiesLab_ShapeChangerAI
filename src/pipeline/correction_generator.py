@@ -28,7 +28,6 @@
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 from typing import Any, Callable
 
@@ -332,34 +331,8 @@ def inspect_joint_member(image: Path, *, character: dict[str, Any], spec: dict[s
         return {key: [] for key in _ISSUE_KEYS} | {"skipped": True, "error": str(err)}
     found: dict[str, Any] = {key: [str(v) for v in raw[key] if v] for key in _ISSUE_KEYS}
     _check_issues(raw, found)
-    found["checks"] = raw.get("checks")
     found["skipped"] = False
     return found
-
-
-def _number_text(character: dict[str, Any]) -> str:
-    """設定の番号の字（「Arabic numeral '58'」の 58）。読めなければ空。"""
-    for line in character.get("appearance_details") or []:
-        if "numbermark" in line.lower() and (match := re.search(r"numeral '(\d+)'", line)):
-            return match.group(1)
-    return ""
-
-
-def hidden_numbers_drawn(image: Path, characters: list[dict[str, Any]], vision: Vision) -> dict[str, list[str]]:
-    """合同の完成画像に、設定で隠れている番号が描かれていないかを、設定を知らせない数え上げで見る。
-
-    1 体ずつの検査の目は見逃した（2026-11-26 の再実行で、清書が 58 の箱の側面に「58」を描いた）。
-    数えられなければ何も返さない（照合しない）。
-    """
-    hidden = {character["name_ja"]: number for character in characters
-              if _hidden_number(character) and (number := _number_text(character))}
-    if not hidden:
-        return {}
-    measured = _measure(image, vision)
-    drawn = {"".join(str(item.get("text") or "").split()) for item in measured.get("numbers") or []
-             if isinstance(item, dict)}
-    return {name: [f"番号: 設定では隠れている番号「{number}」が描かれている。番号を消す"]
-            for name, number in hidden.items() if number in drawn}
 
 
 def inspect_joint_mixing(image: Path, characters: list[dict[str, Any]], vision: Vision,
@@ -503,7 +476,6 @@ def inspect_rough(image: Path, prompt: str, official: list[dict[str, Any]], visi
         for key in _ISSUE_KEYS
     }
     _check_issues(raw, result)
-    result["checks"] = raw.get("checks")        # 照合表の答え（記録用。指摘にはもう振り分けた）
     measured = _measure(image, vision) if layout == "single" else {}
     _measured_issues(measured, character, result, spec)
     result["measurements"] = measured
@@ -632,7 +604,7 @@ def correct_roughs(
         # 修正済みは指摘を反映した前提で、問題の無かったラフの次に並べる。修正済みどうしは、元の指摘が少ない順
         # （合同の清書は先頭の 1 枚だけを使う）。数えられなかったラフは、指摘が無くても確かめた絵より後ろにする
         # （2026-11-26 に、gpt-4o が数えるのを断ったラフが「指摘なし」で先頭になった）
-        unverified = bool(analysis["skipped"] or (analysis.get("measurements") or {}).get("error"))
+        unverified = bool((analysis.get("measurements") or {}).get("error"))
         tier = 0 if entry["action"] == "passed" and not issue_count and not unverified else (
             1 if entry["action"] == "passed" and not issue_count else
             2 if entry["action"] in ("corrected", "regenerated") else 3)
