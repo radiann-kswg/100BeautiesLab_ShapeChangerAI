@@ -34,7 +34,7 @@ def test_joint_takes_form_per_character_and_a_common_default():
     preview = shape_pipeline.preview(["--subjects", mixed, "--form", "corefolder"])
     assert _forms(preview) == ["humanoid", "corefolder"]
     assert preview["subjects"][1]["selectable_forms"] == ["humanoid", "corefolder"]
-    assert "変形前の形態: corefolder form" in preview["subjects"][1]["prompt"]
+    assert "変形前の形態: コアフォルダ" in preview["subjects"][1]["prompt"]
     # コアフォルダの公式画像を参照に使う
     assert any("/corefolder/" in ref["source"] for ref in preview["subjects"][1]["references"])
     assert _forms(shape_pipeline.preview(["--joint", "58:0,42:0", "--form", "corefolder"])) == ["corefolder"] * 2
