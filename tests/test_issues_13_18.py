@@ -42,10 +42,11 @@ def _preview(argv):
 def test_final_is_redrawn_for_markup_tail_and_number_findings_but_not_for_others():
     found = {**_EMPTY,
              "composition_issues": ["赤入れ未反映: 座面の下のブーツが残っている", "左端が見切れている"],
-             "missing": ["尾: 先端が見えているのは 4 本", "手がかり: 前髪のハート"],
+             "missing": ["尾: 配置が指定と違う（右上の 1 本が無い）", "手がかり: 前髪のハート"],
              "violations": ["番号: 「63」が 2 か所", "蛇足: 羽"]}
-    # 尾の本数は、やり直しのきっかけにしない（数え上げが当てにならない。#25）
-    assert correction_generator.retry_issues(found) == ["赤入れ未反映: 座面の下のブーツが残っている", "番号: 「63」が 2 か所"]
+    # 尾の本数の指摘は tail_counts へ移るので、missing に残る「尾」（配置の指定違い）はやり直しのきっかけになる（PR #26）
+    assert correction_generator.retry_issues(found) == [
+        "赤入れ未反映: 座面の下のブーツが残っている", "尾: 配置が指定と違う（右上の 1 本が無い）", "番号: 「63」が 2 か所"]
     assert correction_generator.retry_issues({**_EMPTY, "violations": ["蛇足: 羽"]}) == []
 
     # 赤入れの指摘が出た清書は 1 回だけやり直し、指摘が減ればそちらを採る

@@ -29,6 +29,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any, Callable
 
@@ -69,6 +70,14 @@ def _identity_lines(character: dict[str, Any]) -> list[str]:
     return identity
 
 
+def _marking_text(character: dict[str, Any]) -> str:
+    """本人の番号の字（「Arabic numeral '58'」の 58。無ければ名前の先頭の数字）。分からなければ空。"""
+    for line in character.get("appearance_details") or []:
+        if "numbermark" in line.lower() and (match := re.search(r"numeral '([^']+)'", line)):
+            return match.group(1)
+    return (re.match(r"\d+", character.get("name_ja") or "") or [""])[0]
+
+
 def _hidden_number(character: dict[str, Any]) -> bool:
     """設定で番号が隠れている（ふだん見えない）子か。58 の肩の番号など。"""
     return any("numbermark" in line.lower() and ("hidden" in line.lower() or "not visible" in line.lower())
@@ -81,12 +90,18 @@ def _hidden_number(character: dict[str, Any]) -> bool:
 _TAIL_COUNT_RULE = "尾の本数は数えない（別に数えて記録する）。"
 
 
+#: 尾の本数の指摘（「尾: 4 本しかない」「尻尾が 4 本しかなく」）。配置の指摘（「尾: 配置が〜」）は除く
+_TAIL_COUNT = re.compile(r"(尾|しっぽ)[^。]*?\d+\s*本")
+
+
 def _pop_tail_counts(result: dict[str, Any]) -> list[str]:
-    """検査が自分で書いた尾の本数の指摘を ``missing`` から抜き出す（指示しても書くことがある）。配置の指摘は残す。"""
-    # ponytail: 「尾」で始まり「本」を含む文を本数の指摘とみなす。言い回しが変わったら取りこぼす
-    moved = [item for item in result["missing"]
-             if item.lstrip().startswith("尾") and "本" in item and not item.lstrip().startswith("尾: 配置")]
-    result["missing"] = [item for item in result["missing"] if item not in moved]
+    """検査が自分で書いた尾の本数の指摘を、どの欄からも抜き出す（指示しても書くことがある）。配置の指摘は残す。"""
+    # ponytail: 「尾」の後に「〜本」がある文を本数の指摘とみなす。数字を漢数字で書かれたら取りこぼす
+    moved: list[str] = []
+    for key in _ISSUE_KEYS:
+        counts = [item for item in result[key] if _TAIL_COUNT.search(item) and "配置" not in item]
+        result[key] = [item for item in result[key] if item not in counts]
+        moved += counts
     return moved
 
 
@@ -292,8 +307,9 @@ def inspect_joint_member(image: Path, *, character: dict[str, Any], spec: dict[s
     数え上げ（尾・体数）はほかの子まで数えるので行わない。
     """
     official = [ref for ref in references if ref.get("official")]
+    # 構図の文（場面に溶け込む構図では別の文）を、誰を検査するかの文に置き換える（PR #26 のレビュー）
     prompt = _inspection_prompt(character, spec, "single", 1.0, design, bool(official)).replace(
-        _LAYOUT_NOTE["single"],
+        _layout_note(spec, "single"),
         f"この絵には {character['name_ja']} のほかに {'、'.join(others)} も描かれている。検査するのは "
         f"{character['name_ja']} の 1 体だけ。ほかのキャラクター、場面の物と背景、体数、見切れは問題にしない。", 1)
     images = [("検査対象の完成画像", image)] + [(f"公式画像: {ref['role']}", ref["path"]) for ref in official[:2]]
@@ -368,7 +384,8 @@ _MEASURE_PROMPT = (
 #: 清書をやり直さず、消したブーツと大きな番号が完成画像に残った。
 _RETRY_PREFIXES = {
     "composition_issues": ("赤入れ未反映", "赤入れの印"),
-    "missing": ("番号", "重複"),
+    # 尾の本数の指摘は _pop_tail_counts が tail_counts へ移すので、ここに残る「尾」は配置などの指摘だけ
+    "missing": ("尾", "番号", "重複"),
     "violations": ("番号", "重複"),
 }
 
@@ -419,10 +436,12 @@ def _measured_issues(measured: dict[str, Any], character: dict[str, Any], result
         text = "".join(str(item.get("text") or "").split()) if isinstance(item, dict) else ""
         if any(ch.isdigit() for ch in text):
             numbers.setdefault(text, []).append(str(item.get("position") or "?"))
-    if numbers and _hidden_number(character) and not cue_rules.has(spec, "number"):
-        # 検査の目は、隠れている番号が描かれていても見逃した（2026-11-26 の 58 の箱の側面に「58」）。数えた結果で決める
+    marking = _marking_text(character)
+    if marking in numbers and _hidden_number(character) and not cue_rules.has(spec, "number"):
+        # 検査の目は、隠れている番号が描かれていても見逃した（2026-11-26 の 58 の箱の側面に「58」）。数えた結果で決める。
+        # 本人の番号の字だけを見る（時計の文字盤など、変形先の物の数字は消させない。PR #26 のレビュー）
         result["violations"].append(
-            f"番号: 設定では隠れている番号が描かれている（{'、'.join(f'{t} が {p[0]}' for t, p in numbers.items())}）。番号を消す")
+            f"番号: 設定では隠れている番号が描かれている（{marking} が {numbers[marking][0]}）。番号を消す")
     for text, places in numbers.items():
         if len(places) > 1:
             result["violations"].append(
@@ -527,14 +546,19 @@ def _keep_shape_lines(spec: dict[str, Any]) -> list[str]:
     return lines
 
 
-def _fix_prompt(character: dict[str, Any], spec: dict[str, Any], layout: str, refs: list[dict[str, Any]],
-                notes: list[str]) -> str:
+def _fix_prompt(character: dict[str, Any], spec: dict[str, Any], layout: str, amount: float,
+                refs: list[dict[str, Any]], notes: list[str]) -> str:
     """ラフを起点にした部分修正のプロンプト。元の作画指定の全文は付けない。
 
     全文を付けると、編集が「最初から描く」指示として読まれ、描き直しに寄る。GeneratorsAI は同じ理由で、i2i の
     修正には短い最小修正の指示だけを使う（#25 の 2）。2026-11-25 の 57 の真球では、全文と人型の公式画像を受けた
-    GPT Image の修正が、尾を足す代わりに手と靴を球の外へ出した。
+    GPT Image の修正が、尾を足す代わりに手と靴を球の外へ出した。変形の途中（``amount`` < 1）の絵では、完成形の
+    輪郭の代わりに途中の姿を保たせる（完成形を書くと、編集が変形を完了させてしまう。PR #26 のレビュー）。
     """
+    keep = _keep_shape_lines(spec)
+    if amount < 1.0:
+        keep = [f"- 変形の途中（変形量 約 {round(amount * 100)}%）: {spec['midway_ja']}",
+                "- まだ完成形にはしない。参照1 の途中の姿のまま保つ。"]
     lines = [
         "[修正の依頼 — 最小修正]",
         f"参照1 は、{character['name_ja']} が{'「' + spec['name_ja'] + '」になった' if objects.is_object(spec) else '形状変化した'}"
@@ -545,7 +569,7 @@ def _fix_prompt(character: dict[str, Any], spec: dict[str, Any], layout: str, re
         *notes,
         "",
         "[保つこと]",
-        *_keep_shape_lines(spec),
+        *keep,
         *_identity_lines(character),
         *[line for line in state_lines(character) if line.startswith("-")],
         "",
@@ -650,7 +674,7 @@ def correct_roughs(
                 refs = [{"path": rough, "rel": rough.name, "role": "修正対象のラフ", "official": False},
                         *[ref for ref in stage4 if ref.get("official")][:2],
                         *[ref for ref in stage4 if not ref.get("official")]]
-                text = _fix_prompt(character, spec, layout, refs, notes)
+                text = _fix_prompt(character, spec, layout, amount, refs, notes)
             try:
                 draw = generator if severe else (editor or generator)
                 made = draw(text, references=refs, out_dir=stage_dir, stem=stem, aspect=aspect, count=1)

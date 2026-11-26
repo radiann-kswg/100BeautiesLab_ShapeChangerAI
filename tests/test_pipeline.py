@@ -347,6 +347,38 @@ def test_partial_fix_gets_a_short_prompt_and_fixed_roughs_are_rechecked():
     assert [Path(ref["path"]).name for ref in synth_call["references"][:2]] == ["rough_03.png", "rough_02_corrected_01.png"]
 
 
+def test_partial_fix_keeps_a_midway_transformation():
+    # --amount < 1 の部分修正に完成形の輪郭だけを書くと、編集が変形を完了させる（PR #26 のレビュー）
+    generator = _FakeGenerator()
+    with tempfile.TemporaryDirectory() as tmp:
+        code, out, _ = _run(["--badge", "57", "--mode", "4", "--amount", "0.5", "--out", tmp, "--skip-canva"],
+                            generate=generator, vision=_fake_vision([_LIGHT, _OK, _OK]))
+    fix_call = next(call for call in generator.calls if call["stem"] == "rough_01_corrected")
+    assert code == 0, out
+    assert "変形の途中（変形量 約 50%）" in fix_call["prompt"] and "まだ完成形にはしない" in fix_call["prompt"]
+    assert "全身が一つの真球になる" not in fix_call["prompt"]
+
+
+def test_tail_counts_are_taken_out_whatever_the_wording_and_the_joint_target_survives_a_scene():
+    # PR #26 のレビュー: 尾の本数は言い回しや欄が違っても指摘に残さない。配置の指摘は残す
+    found = {"shape_issues": ["尾が片側に重なっている"], "violations": ["尾: 4本しかない"],
+             "missing": ["尻尾が4本しかなく、設定は7本", "尾: 配置が指定と違う（右上の 1 本が無い）"], "composition_issues": []}
+    assert correction_generator._pop_tail_counts(found) == ["尾: 4本しかない", "尻尾が4本しかなく、設定は7本"]
+    assert found["violations"] == [] and found["missing"] == ["尾: 配置が指定と違う（右上の 1 本が無い）"]
+    assert found["shape_issues"] == ["尾が片側に重なっている"]
+    # 合同の 1 体ずつの検査は、場面に溶け込む構図でも、誰を検査するかを書く
+    from src.shape import cues
+    from src.shape.objects import build_object_spec
+    character = {"name_ja": "A", "appearance_details": [], "tails": [], "palette": [], "tail_count": 0}
+    vision = _fake_vision([])
+    vision.final = dict(_OK)
+    for composition in ("showcase", "scene"):
+        spec = cues.apply(build_object_spec("ソファ"), composition, ["face"])
+        correction_generator.inspect_joint_member(Path("x.png"), character=character, spec=spec, design={},
+                                                  references=[], others=["B"], vision=vision)
+        assert "検査するのは A の 1 体だけ" in vision.seen[-1]["text"] and "B も描かれている" in vision.seen[-1]["text"]
+
+
 def test_mixed_provider_fixes_roughs_with_the_editor_and_draws_the_rest_with_the_main_model():
     draw, fix = _FakeGenerator(), _FakeGenerator()
     original = shape_pipeline._provider
@@ -643,12 +675,19 @@ def test_joint_run_inspects_each_character_then_draws_them_together():
 def test_hidden_numbers_extra_tails_and_joint_final_review():
     """2026-11-26 の箱化 6 件: 検査が尾の本数しか挙げず、脚の出た 42・隠れているはずの「58」・ハートの 24 が通った。"""
     empty = {"shape_issues": [], "violations": [], "missing": [], "composition_issues": []}
-    hidden = {"tail_count": 4, "appearance_details": ["Shoulder / NumberMark: left shoulder (hidden, normally not visible)"]}
+    hidden = {"tail_count": 4, "name_ja": "58(イソヤ)",
+              "appearance_details": ["Shoulder / NumberMark: left shoulder (hidden, normally not visible)"]}
     result = {key: [] for key in empty}
     correction_generator._measured_issues(
         {"tail_tips": [{}] * 5, "figure_count": 1, "numbers": [{"text": "58", "position": "右側面"}]}, hidden, result)
     assert result["violations"][0].startswith("番号: 設定では隠れている") and "余分な尾を消して 4 本" in result["tail_counts"][0]
     assert result["missing"] == []
+    # 隠れ番号は本人の番号の字だけで判定する。時計の文字盤の数字は消させない（PR #26 のレビュー）
+    result = {key: [] for key in empty}
+    correction_generator._measured_issues(
+        {"tail_tips": [], "figure_count": 1, "numbers": [{"text": "12", "position": "上"}, {"text": "3", "position": "右"}]},
+        hidden, result)
+    assert result["violations"] == []
 
     # 合同の清書も 1 体ずつ検査し、指摘があれば 1 回やり直す。画風はラフに渡さない
     generator, vision = _FakeGenerator(), _fake_vision([_OK, _OK, _OK, _OK])
