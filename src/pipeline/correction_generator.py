@@ -7,7 +7,7 @@
 - ``missing``             識別特徴の欠落・数や位置の違い
 - ``composition_issues``  構図の破綻
 
-重い食い違い（shape_issues + violations が 3 件以上）は指摘を添えて作り直し、それ未満は
+形状の食い違い（shape_issues）が 3 件以上なら指摘を添えて作り直し、それ未満は
 そのラフを起点に画像編集で直す（規則は GeneratorsAI の Stage 4 と同じ）。画像編集には、元の作画指定の
 全文ではなく、直す点と保つ点だけの短い指示を渡す。直した絵はもう一度検査し、その結果で並べる。検査に失敗した
 ラフは「未検査」と記録してそのまま通し、確かめた絵より後ろに並べる。
@@ -75,32 +75,6 @@ def _hidden_number(character: dict[str, Any]) -> bool:
                for line in character.get("appearance_details") or [])
 
 
-def checklist(character: dict[str, Any], spec: dict[str, Any]) -> list[tuple[str, str]]:
-    """照合表の (項目, 正しい状態)。項目ごとに合っているかを必ず答えさせる。
-
-    指摘を挙げさせるだけでは、検査は尾の本数しか挙げなかった（2026-11-26 の箱化 6 件で、脚が箱の外に出た 42、
-    隠れているはずの「58」を大きく描いた箱、ハートを描き足した 24 が、どれも指摘なしで清書へ進んだ）。
-    """
-    corefolder = character.get("form") == "corefolder"
-    items = [
-        ("髪", "髪の色相・髪型・髪飾り（リボンなど）が公式画像と同じ"),
-        ("瞳", "瞳の色が公式画像と同じ"),
-        ("耳", "耳の種類・形・色が公式画像と同じ"),
-        ("配色", "形状の面が、コアフォルダの姿の体の地色と模様のまま。服は無い" if corefolder else
-         "形状の面に、公式画像の衣装の色と柄（襟・ボタン・リボンなど）が載っている。別の服（ジャケットなど）や、"
-         "体の模様（白いお腹・ぶち模様）に置き換わっていない"),
-    ]
-    for limb, label in (("arms", "腕"), ("legs", "脚")):
-        text = limb_text(spec, limb)
-        if text:
-            items.append((label, text[0]))
-    if not cue_rules.has(spec, "number"):
-        items.append(("番号", "設定では隠れている番号なので、どこにも描かれていない" if _hidden_number(character)
-                      else "設定の位置に 1 つだけ、変形前と同じくらいの小ささ。大きく目立つ番号は違い"))
-    items.append(("描き足し", "設定に無い模様・装飾（ハート・星・ぶち模様・ゼッケン番号など）が無い"))
-    return items
-
-
 #: 尾の本数は、検査の指摘（修正・並べ替え・清書のやり直しのきっかけ）にしない。gpt-4o は扇状に重なった尾をまとめて
 #: 「1 本」と数え、同じ絵（平均差 0.7/255）を 1 本・5 本と数え分けた（2026-11-26 の 57 の真球。#25）。
 #: 数えた本数は ``tail_counts`` に記録し、依頼者が画像で確かめる
@@ -114,26 +88,6 @@ def _pop_tail_counts(result: dict[str, Any]) -> list[str]:
              if item.lstrip().startswith("尾") and "本" in item and not item.lstrip().startswith("尾: 配置")]
     result["missing"] = [item for item in result["missing"] if item not in moved]
     return moved
-
-
-#: 照合表の項目のうち、違いを形状の指摘・設定違反として扱うもの（ほかは識別特徴の欠落として missing へ）
-_CHECK_KEY = {"腕": "shape_issues", "脚": "shape_issues", "番号": "violations", "描き足し": "violations"}
-
-
-def _checklist_block(character: dict[str, Any], spec: dict[str, Any]) -> str:
-    return ("[照合表]\n各項目が絵のとおりか、公式画像と見比べて 1 つずつ判定し、checks に入れる。合っていれば \"ok\"、"
-            "違えば「違い: <どう違うか>」、ほかの物に隠れて確認できなければ \"見えない\"。\n"
-            + "\n".join(f"- {key}: {text}" for key, text in checklist(character, spec)))
-
-
-def _check_issues(raw: dict[str, Any], result: dict[str, list[str]]) -> None:
-    """照合表の「違い」を、指摘の 4 種へ振り分ける。指摘と同じ内容が重なっても、修正の依頼が重くなるだけで害は無い。"""
-    checks = raw.get("checks")
-    # ponytail: 照合表の欠けた答えは照合なしとして読む（古い検査の答えと試験の偽物は checks を持たない）
-    for key, verdict in (checks.items() if isinstance(checks, dict) else []):
-        text = str(verdict or "").strip()
-        if text and not text.lower().startswith("ok") and not text.startswith("見えない"):
-            result[_CHECK_KEY.get(str(key), "missing")].append(f"{key}: {text.removeprefix('違い:').strip()}")
 
 
 def _layout_note(spec: dict[str, Any], layout: str) -> str:
@@ -295,7 +249,6 @@ def _inspection_prompt(character: dict[str, Any], spec: dict[str, Any], layout: 
         f"「{spec['name_ja']}」へ形状変化した姿として生成されたラフです。{_layout_note(spec, layout)}",
         "[形状の指定]\n" + "\n".join(shape),
         "[キャラクターの識別特徴]\n" + "\n".join(identity),
-        _checklist_block(character, spec),
         ("[コアフォルダの姿から変形した子]\n- 元の姿は服を着ていない丸い体。人型の服（襟・ボタン・袖・シャツ・ドレス・靴など）や、"
          "形状に巻き付くベルト・紐が描かれていれば、violations に「人型の服: 〜」として入れる。"
          "体の配色は公式画像のコアフォルダの姿と照合する。" if character.get("form") == "corefolder" else ""),
@@ -325,19 +278,18 @@ def _inspection_prompt(character: dict[str, Any], spec: dict[str, Any], layout: 
         + ("\n- 最後の 1 枚（赤入れ）は公式画像ではなく、加筆の起点の絵に赤い印で修正の指示を描き込んだもの。"
            "印が指す場所が指示のとおりに直っていなければ「赤入れ未反映: 〜」、赤い印や指示の文字がラフに"
            "残っていれば「赤入れの印: 〜」として composition_issues に入れる。" if has_markup else ""),
-        "次の JSON だけを返してください（checks は照合表の項目ごとの判定。各配列は日本語の短い文。問題が無ければ空配列）:\n"
-        '{"checks": {' + ", ".join(f'"{key}": ""' for key, _ in checklist(character, spec)) + '}, '
-        '"shape_issues": [], "violations": [], "missing": [], "composition_issues": []}',
+        "次の JSON だけを返してください（各配列は日本語の短い文。問題が無ければ空配列）:\n"
+        '{"shape_issues": [], "violations": [], "missing": [], "composition_issues": []}',
     ]
     return "\n\n".join(part for part in parts if part)
 
 
 def inspect_joint_member(image: Path, *, character: dict[str, Any], spec: dict[str, Any], design: dict[str, Any],
                          references: list[dict[str, Any]], others: list[str], vision: Vision) -> dict[str, Any]:
-    """合同の完成画像のうち、1 体だけをラフと同じ観点（照合表を含む）で検査する。直しはしない。
+    """合同の完成画像のうち、1 体だけをラフと同じ観点で検査する。直しはしない。
 
     合同の清書は、取り違えの検査しかしていなかった。ラフの検査を通った特徴が清書で崩れても気付けない。
-    数え上げ（尾・体数）はほかの子まで数えるので行わず、尾の本数は照合表と検査の目で見る。
+    数え上げ（尾・体数）はほかの子まで数えるので行わない。
     """
     official = [ref for ref in references if ref.get("official")]
     prompt = _inspection_prompt(character, spec, "single", 1.0, design, bool(official)).replace(
@@ -352,7 +304,6 @@ def inspect_joint_member(image: Path, *, character: dict[str, Any], spec: dict[s
     except ProviderError as err:
         return {key: [] for key in _ISSUE_KEYS} | {"skipped": True, "error": str(err)}
     found: dict[str, Any] = {key: [str(v) for v in raw[key] if v] for key in _ISSUE_KEYS}
-    _check_issues(raw, found)
     found["tail_counts"] = _pop_tail_counts(found)
     found["skipped"] = False
     return found
@@ -502,7 +453,6 @@ def inspect_rough(image: Path, prompt: str, official: list[dict[str, Any]], visi
         key: [str(v) for v in raw.get(key) or [] if v] if isinstance(raw.get(key), list) else []
         for key in _ISSUE_KEYS
     }
-    _check_issues(raw, result)
     measured = _measure(image, vision) if layout == "single" else {}
     _measured_issues(measured, character, result, spec)
     result["tail_counts"] = result.get("tail_counts", []) + _pop_tail_counts(result)
@@ -679,7 +629,10 @@ def correct_roughs(
         if analysis["skipped"]:
             print(f"[WARN] Stage 4: ラフ {index} を検査できませんでした（未検査のまま通します）: {analysis['error']}")
         elif issue_count:
-            severe = len(analysis["shape_issues"]) + len(analysis["violations"]) >= SEVERE_THRESHOLD
+            # 作り直しは形状の指摘だけで決める（GeneratorsAI も「形態として存在しない特徴」の件数だけで決める）。
+            # 左右反転・番号・蛇足は部分修正で直せる。gpt-6.2-sol は 1 枚に 10 件以上を具体的に挙げ、違反まで数えると
+            # ラフが全部作り直しになった（2026-11-26 の 132502。#25）
+            severe = len(analysis["shape_issues"]) >= SEVERE_THRESHOLD
             notes = []
             if fix:
                 notes.append("直すこと:\n" + "\n".join(f"- {item}" for item in fix))

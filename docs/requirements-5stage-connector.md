@@ -11,7 +11,7 @@
 | Stage 1 | キャラクターデータと形状仕様から決定的にプロンプトを組む。LLM の推敲とランダムシーンは入れない |
 | Stage 2 | 公式設定画を Vision で観察する。失敗時は続行／中止の回答を待ち、無回答は中止 |
 | Stage 3 | Gemini でラフを生成。既定は単体 3 枚、合同は 1 体あたり 2 枚。Adobe の構図ガイドと SDXL は持ち込まない |
-| Stage 4 | OpenAI の `SHAPECHANGE_VISION_MODEL`（2026-11-26 までは `GPT_MODEL`）で検査。形状と違反の指摘が 3 件以上なら作り直し、それ未満はラフを起点に修正。2026-11-25 に `--provider mixed` を足し、GeneratorsAI と同じく部分修正を GPT Image（失敗時は Gemini）、作り直しを Gemini に分けられるようにした。同日、57 の真球での比較を受けて既定を `mixed` にした |
+| Stage 4 | OpenAI の `SHAPECHANGE_VISION_MODEL`（2026-11-26 までは `GPT_MODEL`）で検査。形状の指摘が 3 件以上なら作り直し（2026-11-26 までは形状と違反の合計）、それ未満はラフを起点に修正。2026-11-25 に `--provider mixed` を足し、GeneratorsAI と同じく部分修正を GPT Image（失敗時は Gemini）、作り直しを Gemini に分けられるようにした。同日、57 の真球での比較を受けて既定を `mixed` にした |
 | Stage 5 | 検査を通ったラフから完成画像を清書（既定 1 枚）。Canva 仕上げは連携があれば行い、省略できる |
 | 単発生成 | `--quick` として残す。`--dry-run` は共通 |
 | 自然文 | 複数に読める形状語は代表の形状に決め打ちし、選んだ形状を返答に明記する |

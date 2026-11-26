@@ -263,7 +263,8 @@ def _fake_vision(inspections, observation=None):
 _OK = {"shape_issues": [], "violations": [], "missing": [], "composition_issues": [], "overall_ok": True}
 _COUNTED = {"tail_tips": [{}] * 7, "figure_count": 1, "numbers": []}   # 57 の設定どおりに数えた答え
 _LIGHT = {**_OK, "missing": ["髪飾り: 設定ではポニーテールの根元に緑の髪留めがあるが無い"], "composition_issues": ["左端が見切れている"]}
-_SEVERE = {**_OK, "shape_issues": ["輪郭が球でなく人型のまま"], "violations": ["蛇足: 羽", "文字: ラベル"]}
+_SEVERE = {**_OK, "shape_issues": ["輪郭が球でなく人型のまま", "腕が外に出ている", "脚が外に出ている"],
+           "violations": ["蛇足: 羽", "文字: ラベル"]}
 
 
 def test_five_stages_inspect_fix_and_finalize():
@@ -639,13 +640,9 @@ def test_joint_run_inspects_each_character_then_draws_them_together():
         assert code == 2, bad
 
 
-def test_checklist_hidden_numbers_extra_tails_and_joint_final_review():
+def test_hidden_numbers_extra_tails_and_joint_final_review():
     """2026-11-26 の箱化 6 件: 検査が尾の本数しか挙げず、脚の出た 42・隠れているはずの「58」・ハートの 24 が通った。"""
     empty = {"shape_issues": [], "violations": [], "missing": [], "composition_issues": []}
-    result = {key: [] for key in empty}
-    correction_generator._check_issues({"checks": {"髪": "ok", "脚": "違い: 膝と靴が箱の外に出ている",
-                                                   "描き足し": "違い: ハート", "耳": "見えない"}}, result)
-    assert result == {**empty, "shape_issues": ["脚: 膝と靴が箱の外に出ている"], "violations": ["描き足し: ハート"]}
     hidden = {"tail_count": 4, "appearance_details": ["Shoulder / NumberMark: left shoulder (hidden, normally not visible)"]}
     result = {key: [] for key in empty}
     correction_generator._measured_issues(
@@ -653,10 +650,10 @@ def test_checklist_hidden_numbers_extra_tails_and_joint_final_review():
     assert result["violations"][0].startswith("番号: 設定では隠れている") and "余分な尾を消して 4 本" in result["tail_counts"][0]
     assert result["missing"] == []
 
-    # 合同の清書も 1 体ずつ照合表で検査し、指摘があれば 1 回やり直す。画風はラフに渡さない
+    # 合同の清書も 1 体ずつ検査し、指摘があれば 1 回やり直す。画風はラフに渡さない
     generator, vision = _FakeGenerator(), _fake_vision([_OK, _OK, _OK, _OK])
     vision.measurements = [{"tail_tips": [{}] * 8, "figure_count": 1, "numbers": []}] * 2 + [_COUNTED] * 2
-    vision.final = [{**empty, "checks": {"脚": "違い: 脚が箱の外に出ている"}}, dict(empty), dict(empty), dict(empty)]
+    vision.final = [{**empty, "shape_issues": ["脚: 脚が箱の外に出ている"]}, dict(empty), dict(empty), dict(empty)]
     with tempfile.TemporaryDirectory() as tmp:
         code, out, _ = _run(["--joint", "85:0,73:3", "--style", "ゆるいちびキャラ風", "--out", tmp, "--skip-canva"],
                             generate=generator, vision=vision)
@@ -665,7 +662,7 @@ def test_checklist_hidden_numbers_extra_tails_and_joint_final_review():
         meta = json.loads((run_dir / "run_meta.json").read_text(encoding="utf-8"))
     rough_85, rough_73, final, retry = generator.calls
     assert "ちびキャラ" not in rough_85["prompt"] + rough_73["prompt"] and "ちびキャラ" in final["prompt"]
-    assert "85(ハッコ): 脚: 脚が箱の外に出ている" in retry["prompt"] and "[照合表]" in vision.seen[-3]["text"]
+    assert "85(ハッコ): 脚: 脚が箱の外に出ている" in retry["prompt"]
     assert meta["status"] == "ok" and meta["stages"]["stage5"]["retries"][0]["kept"].endswith("_retry_01.png")
     assert set(meta["stages"]["stage5"]["inspection"]["joint_01.png"]) == {"85(ハッコ)", "73(ナトミ)"}
 
