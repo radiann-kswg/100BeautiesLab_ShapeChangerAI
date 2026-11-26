@@ -243,9 +243,10 @@ def _fake_vision(inspections, observation=None):
                 raise measured
             return measured
         if '"mixed"' in text:                      # 合同の完成画像の、識別記号の取り違えの検査
-            if isinstance(vision.mixing, Exception):
-                raise vision.mixing
-            return vision.mixing
+            mix = vision.mixing.pop(0) if isinstance(vision.mixing, list) else vision.mixing
+            if isinstance(mix, Exception):
+                raise mix
+            return mix
         # ラフを使い切ったあとは、1 体の完成画像の検査（並びを渡すと、清書・やり直しの順に返す）
         outcome = queue.pop(0) if queue else (vision.final.pop(0) if isinstance(vision.final, list) else vision.final)
         if isinstance(outcome, Exception):
@@ -680,14 +681,16 @@ def test_joint_run_inspects_each_character_then_draws_them_together():
         prompt = (run_dir / "prompt.txt").read_text(encoding="utf-8")
     # 取り違えが見つかった合同の完成画像も、指摘が残った完成画像として返す
     assert [s["shape"]["mode"] for s in meta["subjects"]] == [0, 3] and meta["status"] == "ok_with_issues"
-    rough_85, rough_73, final = generator.calls
+    rough_85, rough_73, final, retry = generator.calls
+    assert "73(ナトミ) に 85(ハッコ) の番号" in retry["prompt"]
     assert "公園の芝生" not in rough_85["prompt"] and "立方体" in rough_85["prompt"] and "膨体" in rough_73["prompt"]
     assert [ref["role"] for ref in final["references"][:2]] == ["検査を通ったラフ: 85(ハッコ)", "検査を通ったラフ: 73(ナトミ)"]
     # 公式画像にも持ち主の名前を付け、完成画像では識別記号の取り違えを見て記録する（直しはしない）
     assert [ref["role"][-9:] for ref in final["references"][2:]] == ["（85(ハッコ)）", "（73(ナトミ)）"]
     assert "持ち主のキャラクターにだけ描きます" in prompt
     assert meta["stages"]["stage5"]["mixing"] == {
-        "joint_01.png": {"mixed": ["73(ナトミ) に 85(ハッコ) の番号"], "skipped": False}}
+        "joint_01.png": {"mixed": ["73(ナトミ) に 85(ハッコ) の番号"], "skipped": False},
+        "joint_01_retry_01.png": {"mixed": ["73(ナトミ) に 85(ハッコ) の番号"], "skipped": False}}
     # 各キャラクターの検査を通ったラフを配色の基準として添え、色の混ざりも見る（2026-11-25 の 26 と 63 の寝室）
     assert vision.seen[-1]["labels"] == ["検査対象の完成画像", "配色の基準: 85(ハッコ)（検査を通ったラフ）",
                                          "配色の基準: 73(ナトミ)（検査を通ったラフ）"]
@@ -745,6 +748,47 @@ def _joint_final_review(outcomes):
     assert meta["status"] == result["status"]
     assert meta["issues"] == result.get("issues", {})
     return result
+
+
+def test_final_retry_keeps_first_image_if_number_is_duplicated():
+    # 57 の真球。形状が改善しても、番号の大きさの指摘が両袖の番号の重複に替わった。
+    first = {**_OK, "shape_issues": ["手足: 靴が球から突出", "輪郭が平たい"], "violations": ["番号: 大きすぎる"]}
+    redo = {**_OK, "violations": ["番号: 「57」が 2 か所（左袖、右袖）に描かれている。"]}
+    vision = _fake_vision([_OK])
+    vision.final = [first, redo]
+    with tempfile.TemporaryDirectory() as tmp:
+        result = shape_pipeline.run_pipeline(["--badge=57", "--mode=4", "--rough-count=1", "--skip-canva", f"--out={tmp}"],
+                                             generate=_FakeGenerator(), vision=vision)
+    assert result["final_retries"][0]["kept"] == "mode04_NumberTales-57_01.png"
+
+
+def test_joint_retry_addresses_palette_and_requires_complete_mixing_check():
+    for last, kept in (({"mixed": []}, "joint_01_retry_01.png"), (ProviderError("refused"), "joint_01.png")):
+        vision = _fake_vision([_OK, _OK])
+        vision.mixing = [{"mixed": ["配色: 42 の袖がピンク（基準は青灰色）"]}, last]
+        generator = _FakeGenerator()
+        with tempfile.TemporaryDirectory() as tmp:
+            result = shape_pipeline.run_pipeline(["--joint=42:0,58:0", "--rough-count=1", "--skip-canva", f"--out={tmp}"],
+                                                 generate=generator, vision=vision)
+        assert "42 の袖がピンク" in generator.calls[-1]["prompt"]
+        assert result["final_retries"][0]["kept"] == kept
+
+
+def test_member_review_does_not_trade_one_characters_limbs_for_anothers():
+    limb = {**_OK, "shape_issues": ["手足: 手と袖が箱から突出"]}
+    result = _joint_final_review([{**limb, "missing": ["配色: 袖がピンク"]}, _OK, _OK, limb])
+    assert result["final_retries"][0]["kept"] == "joint_01.png"
+
+
+def test_only_rechecked_findings_reach_the_final_prompt():
+    vision = _fake_vision([{**_OK, "violations": ["蛇足: 以前の装飾"]}])
+    vision.recheck = {**_OK, "missing": ["長袖: 設定は青灰色だがラフはピンク"]}
+    generator = _FakeGenerator()
+    with tempfile.TemporaryDirectory() as tmp:
+        shape_pipeline.run_pipeline(["--badge=42", "--mode=0", "--rough-count=1", "--skip-canva", f"--out={tmp}"],
+                                    generate=generator, vision=vision)
+    prompt = generator.calls[-1]["prompt"]
+    assert "参照1: 長袖: 設定は青灰色だがラフはピンク" in prompt and "以前の装飾" not in prompt
 
 
 def test_joint_final_reports_each_uninspected_member():
