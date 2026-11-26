@@ -390,8 +390,8 @@ class Plan:
         """この実行で生成しうる画像の枚数の上限（ラフ + その修正 + 完成）。"""
         if self.args.quick:
             return self.args.count
-        # 清書は、検査で形状などの指摘が出たら 1 回だけやり直す（合同も 1 体ずつ検査する）
-        return len(self.subjects) * self.rough_count * 2 + self.args.count * 2
+        # 清書 1 枚につき、描き直しと左右の部分修正を各 1 回まで行う。
+        return len(self.subjects) * self.rough_count * 2 + self.args.count * 3
 
     @property
     def rough_count(self) -> int:
@@ -893,13 +893,13 @@ def execute(
         (run_dir / "prompt.txt").write_text(final_prompt, encoding="utf-8")
 
         # 清書で入った破綻は、ラフの検査（Stage 4）では見つけられない。1 体の清書は、ラフと同じ観点で検査して記録する。
-        # 形状の指摘（「絵の描かれた板」など）が出た清書は、generate_finals が 1 回だけやり直す
+        # 形状の指摘（「絵の描かれた板」など）が出た清書は、generate_finals が描き直し、残る左右反転を部分修正する
         inspected: dict[str, dict[str, Any]] = {}
 
         mixing: dict[str, dict[str, Any]] = {}
 
         def joint_review(image: Path) -> FinalReview:
-            """合同の清書を 1 体ずつ検査する。ラフで通った特徴が清書で崩れたら、1 回だけやり直させる。"""
+            """合同の清書を 1 体ずつ検査する。ラフで通った特徴が清書で崩れたら、やり直し候補を検査する。"""
             names = [subject.character["name_ja"] for subject in plan.subjects]
             members: dict[str, dict[str, Any]] = {}
             report = FinalReview()

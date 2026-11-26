@@ -45,10 +45,13 @@ class FinalReview:
     details: list[str] = field(default_factory=list)
     counts: Counter[tuple[str, str]] = field(default_factory=Counter)
     complete: bool = True
+    side_reasons: list[str] = field(default_factory=list)
 
     def add(self, subject: str, category: str, issue: str) -> None:
         self.reasons.append(f"{subject}: {issue}" if subject else issue)
         self.counts[subject, category] += 1
+        if category == "左右反転":
+            self.side_reasons.append(self.reasons[-1])
 
     def improves(self, original: FinalReview) -> bool:
         # 57 の真球では、手足の指摘が減ったやり直しで両袖に番号が増えた。
@@ -83,7 +86,7 @@ def generate_finals(
 ) -> dict[str, Any]:
     """``{"synth", "canva", "all", "notes", "retries"}`` を返す。``all`` が最終的な完成画像。
 
-    ``review`` を渡すと、完成画像ごとに呼び、指摘が返った清書を 1 回だけやり直す。フォールバック画像も検査するが、
+    ``review`` を渡すと、清書の描き直しと、採用画像に残った左右の部分修正を各 1 回まで行う。フォールバック画像も検査するが、
     自動のやり直しは行わない。やり直した絵の指摘が減ったときだけ、そちらを完成画像にする（2026-11-21 の 58 のカードで、
     同じ指定でも清書ごとに「体がカードになった絵」と「絵の描かれたカード」に分かれた）。
     """
@@ -111,45 +114,57 @@ def generate_finals(
         issues = original_review.reasons
         if not issues or not drawn:
             continue
-        entry: dict[str, Any] = {"from": image.name, "reason": issues, "kept": image.name}
-        retries.append(entry)
-        side_edit = {category for _, category in original_review.counts} == {"左右反転"}
-        if side_edit:
-            entry["method"] = "side_edit"
-            retry_generator = editor or generator
-            retry_refs = [rough_reference(image, "部分修正する清書"), *[r for r in references if r.get("official")]]
-            retry_refs[0]["required"] = True
-            roles = "\n".join(f"参照{i}: {ref['role']}" for i, ref in enumerate(retry_refs, 1))
-            retry_prompt = "\n".join([laterality.EDIT, roles, *issues])
-        else:
-            retry_generator = generator
-            retry_refs = [*roughs, *references]
-            findings = dict.fromkeys([*issues, *original_review.details])
-            retry_prompt = RETRY_HEADER + "\n".join(f"- {issue}" for issue in findings) + "\n\n" + header + prompt
-        try:
-            candidates = retry_generator(retry_prompt, references=retry_refs, out_dir=stage_dir,
-                                         stem=f"{stem}_{index + 1:02d}_retry", aspect=aspect, count=1).files
-            if not candidates:
-                raise ProviderError("修正候補の画像が返りませんでした。")
-            redo = candidates[0]
-        except ProviderError as err:
-            entry["error"] = str(err)
-            notes.append(f"清書のやり直しに失敗したため、最初の清書を使います（{image.name}）: {err}")
-            continue
-        entry["to"] = redo.name
-        candidate_review = review(redo)
-        improved = candidate_review.improves(original_review)
-        if side_edit:
-            eligible = (improved and original_review.complete and vision is not None
-                        and not any(category == "左右反転" for _, category in candidate_review.counts))
-            comparison = laterality.check_edit(image, redo, issues, vision) if eligible else {"accepted": False}
-            entry["side_edit_check"] = comparison
-            improved = comparison["accepted"]
-        if improved:
-            synth[index] = redo
-            entry["kept"] = redo.name
-        notes.append(f"やり直しの対象の指摘があったため清書をやり直しました（{image.name} → {redo.name}）。"
-                     f"完成画像にしたのは {entry['kept']}。")
+        categories = {category for _, category in original_review.counts}
+        methods = []
+        if categories != {"左右反転"}:
+            methods.append("redraw")
+        if "左右反転" in categories:
+            methods.append("side_edit")
+        for attempt, method in enumerate(methods, 1):
+            image = synth[index]
+            side_edit = method == "side_edit"
+            issues = original_review.side_reasons if side_edit else original_review.reasons
+            if not issues or (side_edit and not original_review.complete):
+                continue
+            entry: dict[str, Any] = {"from": image.name, "reason": issues, "kept": image.name, "method": method}
+            retries.append(entry)
+            if side_edit:
+                retry_generator = editor or generator
+                retry_refs = [rough_reference(image, "部分修正する清書"), *[r for r in references if r.get("official")]]
+                retry_refs[0]["required"] = True
+                roles = "\n".join(f"参照{i}: {ref['role']}" for i, ref in enumerate(retry_refs, 1))
+                retry_prompt = "\n".join([laterality.EDIT, roles, *issues])
+            else:
+                retry_generator = generator
+                retry_refs = [*roughs, *references]
+                findings = dict.fromkeys([*issues, *original_review.details])
+                retry_prompt = RETRY_HEADER + "\n".join(f"- {issue}" for issue in findings) + "\n\n" + header + prompt
+            suffix = "retry" if attempt == 1 else "side_retry"
+            try:
+                candidates = retry_generator(retry_prompt, references=retry_refs, out_dir=stage_dir,
+                                             stem=f"{stem}_{index + 1:02d}_{suffix}", aspect=aspect, count=1).files
+                if not candidates:
+                    raise ProviderError("修正候補の画像が返りませんでした。")
+                redo = candidates[0]
+            except ProviderError as err:
+                entry["error"] = str(err)
+                notes.append(f"清書のやり直しに失敗したため、採用中の清書を使います（{image.name}）: {err}")
+                continue
+            entry["to"] = redo.name
+            candidate_review = review(redo)
+            improved = candidate_review.improves(original_review)
+            if side_edit:
+                eligible = (improved and original_review.complete and vision is not None
+                            and not any(category == "左右反転" for _, category in candidate_review.counts))
+                comparison = laterality.check_edit(image, redo, issues, vision) if eligible else {"accepted": False}
+                entry["side_edit_check"] = comparison
+                improved = comparison["accepted"]
+            if improved:
+                synth[index] = redo
+                entry["kept"] = redo.name
+                original_review = candidate_review
+            notes.append(f"やり直しの対象の指摘があったため清書をやり直しました（{image.name} → {redo.name}）。"
+                         f"完成画像にしたのは {entry['kept']}。")
 
     exported: list[Path] = []
     selected: list[Path] = []
