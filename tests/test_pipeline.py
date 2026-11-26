@@ -53,6 +53,8 @@ def test_corefolder_prompt_uses_corefolder_references_and_no_humanoid_outfit():
     assert "corefolder/58/" in refs[0] and "/concept/" in refs[-1] and "コアフォルダの姿だけを見る" in refs[-1]
     assert "服を着ておらず" in out and "襟・衣装の前面" not in out and "靴底" not in out
     assert "#85E6EA" not in out and "stature" not in out       # 人型の服の色と背丈は渡さない
+    _, cylinder, _ = _run(["--badge", "58", "--form", "corefolder", "--mode", "6", "--dry-run"])
+    assert "上端の円い面だけに置き" in cylinder and "正面に顔" not in cylinder   # 顔の位置は形状の記述に任せる
     _, humanoid, _ = _run(["--badge", "58", "--form", "humanoid", "--mode", "0", "--dry-run"])
     assert "#85E6EA" in humanoid and "襟・衣装の前面" in humanoid
 
