@@ -49,7 +49,7 @@ def test_tripo_check_records_limbs_outside_without_changing_the_result():
     try:
         vision = _with_tripo(_fake_vision([_OK, _OK, _OK]), {"outside": ["球の下に足が 2 つ出ている"], "unclear": False})
         with tempfile.TemporaryDirectory() as tmp:
-            code, out, _ = _run(["--badge", "57", "--mode", "4", "--out", tmp, "--skip-canva", "--tripo-check"],
+            code, out, _ = _run(["--badge", "57", "--mode", "4", "--out", tmp, "--skip-canva"],
                                 generate=_FakeGenerator(), vision=vision)
             (run_dir,) = Path(tmp).iterdir()
             meta = json.loads((run_dir / "run_meta.json").read_text(encoding="utf-8"))
@@ -68,12 +68,12 @@ def test_tripo_check_records_limbs_outside_without_changing_the_result():
     assert "腕は胴体へ収納" in asked["text"] and "脚は胴体へ収納" in asked["text"] and "イズナ" not in asked["text"]
 
 
-def test_tripo_is_not_called_without_the_flag():
+def test_no_tripo_check_skips_the_task():
     calls, original = [], structure.build_3d
     structure.build_3d = _fake_build(calls)
     try:
         with tempfile.TemporaryDirectory() as tmp:
-            code, _, _ = _run(["--badge", "57", "--mode", "4", "--out", tmp, "--skip-canva"],
+            code, _, _ = _run(["--badge", "57", "--mode", "4", "--out", tmp, "--skip-canva", "--no-tripo-check"],
                               generate=_FakeGenerator(), vision=_fake_vision([_OK, _OK, _OK]))
             (run_dir,) = Path(tmp).iterdir()
             meta = json.loads((run_dir / "run_meta.json").read_text(encoding="utf-8"))
@@ -101,6 +101,20 @@ def test_check_skips_kept_limbs_and_survives_tripo_failures():
 def test_dry_run_warns_that_quick_runs_skip_the_tripo_check():
     code, out, _ = _run(["--badge", "57", "--mode", "4", "--quick", "--tripo-check", "--dry-run"])
     assert code == 0 and "--tripo-check は 1 体の 5 段階の実行だけで行います" in out
+
+
+def test_low_balance_skips_model_and_vision():
+    from unittest.mock import AsyncMock, Mock, patch
+
+    client = AsyncMock()
+    client.get_balance.return_value.balance = 19
+    client.__aenter__.return_value = client
+    vision = Mock()
+    with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", {"TRIPO_API_KEY": "test-only"}), patch("tripo3d.TripoClient", return_value=client):
+        result = structure.check(Path(tmp) / "final.png", spec=_SPHERE, out_dir=Path(tmp), vision=vision)
+    assert result["skipped"] and "20" in result["error"]
+    client.image_to_model.assert_not_awaited()
+    vision.assert_not_called()
 
 
 if __name__ == "__main__":

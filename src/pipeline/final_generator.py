@@ -135,13 +135,17 @@ def generate_finals(
         notes.append(f"Canva 仕上げは {canva.TOKEN_ENV} が未設定のため省略しました。")
         selected = synth
     else:
-        for image in synth:
+        for index, image in enumerate(synth):
             try:
                 image_exports = canva.export_via_canva(image, stage_dir / "canva", title)
                 exported += image_exports
                 if image_exports:
                     selected.extend(image_exports)
                     continue
+            except canva.CanvaLimitError as err:
+                notes.append(f"{err}。残りの清書は元画像を使います。")
+                selected.extend(synth[index:])
+                break
             except ProviderError as err:
                 notes.append(f"Canva 仕上げに失敗しました（{image.name}）: {err}")
             selected.append(image)

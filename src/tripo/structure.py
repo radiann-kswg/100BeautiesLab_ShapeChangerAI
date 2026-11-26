@@ -36,6 +36,12 @@ def build_3d(image: Path, out_dir: Path) -> dict[str, Any]:
 
     async def run() -> dict[str, Any]:
         async with TripoClient(api_key=key) as client:
+            try:
+                wallet = await client.get_balance()
+            except Exception as err:
+                raise ProviderError(f"Tripo の残高を確認できません ({type(err).__name__})") from err
+            if wallet.balance < 20:
+                raise ProviderError("Tripo の利用可能残高が3D検査1回に必要な20クレジット未満です。")
             task_id = await client.image_to_model(str(image), model_version=MODEL, texture=False, pbr=False,
                                                   orientation="align_image")
             task = await client.wait_for_task(task_id, polling_interval=5, timeout=600)

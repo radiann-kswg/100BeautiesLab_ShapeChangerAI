@@ -268,8 +268,8 @@ PowerShell で `python` が Microsoft Store のエイリアスに当たって起
 | `--provider` | 画像モデルの提供元。`mixed`（既定）/ `gemini` / `openai`。`mixed` は GeneratorsAI の分担にそろえ、ラフ・作り直し・清書は Gemini、Stage 4 の部分修正と加筆の起点の編集（`--quick` の改稿）は GPT Image。GPT Image が失敗したら Gemini で直す。Stage 4 の `analysis_log.json` には、修正に使ったモデルを `model` として残す |
 | `--count` / `--rough-count` | 完成画像の枚数（1〜4）/ ラフの枚数（1〜5） |
 | `--quick` | 検査なしで 1 回だけ生成する。加筆の起点があれば、その画像の編集 1 回になる。`--joint` では加筆の起点があるときだけ使える |
-| `--skip-canva` | Canva 仕上げを省く |
-| `--tripo-check` | 完成画像を Tripo で 3D にし、収納・非表示の手足が形の外へ出ていないかを検査役に確かめさせる。結果は `run_meta.json` の `stages.stage5.structure` と `stage5_final/structure/` のプレビューに残すだけで、やり直しや状態の判定には使わない。1 体の 5 段階の実行だけ。1 枚 20 クレジット前後・2 分ほど。`TRIPO_API_KEY`（有料のクレジット）が要る。キャラクターの全身は 3D にしない |
+| `--skip-canva` | 通常は有効。HTTP 402・429の利用制限を受けたら残りの清書は元画像で返す。 Canva 仕上げを省く |
+| `--tripo-check` / `--no-tripo-check` | 標準で有効。画像ごとに残高を照会し、利用可能な20クレジットに満たない場合や照会失敗時には省略する。MCP は `tripo_check: false` で無効。 完成画像を Tripo で 3D にし、収納・非表示の手足が形の外へ出ていないかを検査役に確かめさせる。結果は `run_meta.json` の `stages.stage5.structure` と `stage5_final/structure/` のプレビューに残すだけで、やり直しや状態の判定には使わない。1 体の 5 段階の実行だけ。1 枚 20 クレジット前後・2 分ほど。`TRIPO_API_KEY`（有料のクレジット）が要る。キャラクターの全身は 3D にしない |
 | `--height-cm` | 身長を上書きする（DB に身長が無いキャラクター向け） |
 
 ### 環境変数

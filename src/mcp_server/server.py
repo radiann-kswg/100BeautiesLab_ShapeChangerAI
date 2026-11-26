@@ -149,7 +149,7 @@ class _Common(_Base):
     count: int = Field(1, ge=1, le=4, description="完成画像の枚数")
     rough_count: Optional[int] = Field(None, ge=1, le=5, description="ラフの枚数（既定は単体 3、合同は 1 体あたり 2）")
     skip_canva: bool = Field(False, description="Canva 仕上げを省く")
-    tripo_check: bool = Field(False, description=_TRIPO_CHECK)
+    tripo_check: bool = Field(True, description=_TRIPO_CHECK)
     provider: Provider = Field("mixed", description=_PROVIDER)
     work: Optional[str] = Field(None, description="作品キー（例: NumberTales, SinisterChangingGirls）")
 
@@ -250,6 +250,7 @@ class GenerateFromNaturalInput(_Base):
     work: Optional[str] = None
     provider: Provider = Field("mixed", description=_PROVIDER)
     skip_canva: bool = False
+    tripo_check: bool = Field(True, description=_TRIPO_CHECK)
     dry_run: bool = Field(False, description="true にすると画像を生成せず、依頼文の読み取り結果とプロンプトを返す"
                                              "（依頼文の読み取りには OpenAI の API を使う）")
 
@@ -279,7 +280,7 @@ class IterateInput(_Base):
     dry_run: bool = Field(False, description=_DRY_RUN + "。上書きした指定は overrides に「前回 → 今回」で出る")
     count: Optional[int] = Field(None, ge=1, le=4)
     skip_canva: bool = False
-    tripo_check: bool = Field(False, description=_TRIPO_CHECK + "。前回の指定は引き継がない")
+    tripo_check: bool = Field(True, description=_TRIPO_CHECK + "。前回の指定は引き継がない")
     # 描き方の指定の上書き（キャラクター・形状・物・layout は変えられない）
     arms: Optional[Literal["keep", "fold", "hide", ""]] = Field(None, description=_KEEP)
     legs: Optional[Literal["keep", "fold", "hide", ""]] = Field(None, description=_KEEP)

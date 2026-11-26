@@ -39,7 +39,7 @@ from ..shape.modes import appendage_text, is_sheet, limb_text
 from ..utils.provider import GenerationResult, ProviderError
 from .design_reference import Vision, observation_block
 from .input_images import for_stage
-from .prompt_builder import state_lines
+from .prompt_builder import side_lines, state_lines
 
 Generator = Callable[..., GenerationResult]
 #: 添付する参照の並びから、作画指定のプロンプトを組む関数。
@@ -67,7 +67,7 @@ def _identity_lines(character: dict[str, Any]) -> list[str]:
         identity.append(f"- 配色: {' / '.join(character['palette'])}")
     if not identity:
         identity.append("- 文字の設定資料が少ないキャラクター。公式画像と下の観察を基準にする。")
-    return identity
+    return identity + side_lines(character)
 
 
 def _marking_text(character: dict[str, Any]) -> str:

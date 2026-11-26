@@ -288,7 +288,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--quick", action="store_true",
                      help="検査なしで 1 回だけ生成する（Stage 1 のプロンプトをそのまま使う。加筆の起点があれば、その編集 1 回）")
     run.add_argument("--skip-canva", action="store_true", help="Stage 5 の Canva 仕上げを省く")
-    run.add_argument("--tripo-check", action="store_true",
+    run.add_argument("--tripo-check", action=argparse.BooleanOptionalAction, default=True,
                      help="完成画像を Tripo で 3D にし、収納・非表示の手足が形の外へ出ていないかを記録する"
                           "（1 体のみ。1 枚 20 クレジット前後・2 分ほど。やり直しには使わない）")
     run.add_argument("--revisions", default="", help="再生成で変えた点（; 区切り）")
@@ -1057,6 +1057,8 @@ def describe_plan(plan: Plan) -> dict[str, Any]:
         "provider": args.provider, "layout": args.layout, "composition": args.composition, "aspect": plan.aspect,
         "retry_of": plan.retry_of, "iteration": plan.iteration or None, "revisions": plan.revisions,
         "max_generated_images": plan.max_generated_images,
+        "tripo_check": bool(args.tripo_check and not plan.joint and not args.quick),
+        "tripo_note": "対象清書ごとに利用可能残高20クレジット以上で3D化・画像検査" if args.tripo_check and not plan.joint and not args.quick else None,
         "warnings": _plan_warnings(plan),
         "subjects": [{"character": subject.character["name_ja"],
                       "shape": shape_label(subject.spec),

@@ -13,6 +13,7 @@ import json
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
@@ -29,7 +30,7 @@ _JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 32
 
 def _run(argv, **hooks):
     out, err = io.StringIO(), io.StringIO()
-    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+    with patch.dict("os.environ", {"TRIPO_API_KEY": ""}), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         try:
             code = shape_pipeline.run(argv, **hooks)
         except SystemExit as exit_:  # argparse の使い方エラー
@@ -42,8 +43,15 @@ def test_dry_run_prints_prompt_and_writes_nothing():
         code, out, _ = _run(["--badge", "57", "--mode", "4", "--out", tmp, "--dry-run"])
         assert code == 0 and not list(Path(tmp).iterdir())
     for expected in ("57(イズナ)", "Mode 04 真球", "7 tails in total", "Arabic numeral '57'",
-                     "参照1:", "変形前: 身長 152 cm", "約 106.4 cm"):
+                     "参照1:", "変形前: 身長 152 cm", "約 106.4 cm", "本人の右側", "背面"):
         assert expected in out, expected
+
+
+def test_inspection_describes_body_relative_sides_only_when_specified():
+    character = {"appearance_details": ["armband on right shoulder"], "tails": [], "palette": []}
+    assert "本人の右側" in "\n".join(correction_generator._identity_lines(character))
+    character["appearance_details"] = ["bright armband"]
+    assert "本人の右側" not in "\n".join(correction_generator._identity_lines(character))
 
 
 def test_corefolder_prompt_uses_corefolder_references_and_no_humanoid_outfit():

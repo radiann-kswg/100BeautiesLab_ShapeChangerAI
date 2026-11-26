@@ -6,6 +6,7 @@ AGENTS.md「制作と確認」の手順 2 に対応する: 仕上がりの輪郭
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from ..shape import cues as cue_rules
@@ -136,6 +137,30 @@ def _number_rule(spec: dict[str, Any] | None, surface: str) -> tuple[str, str]:
             " reference sheet.")
 
 
+_SIDED = re.compile(r"\b(left|right)\b|左|右", re.IGNORECASE)
+
+
+def side_lines(character: dict[str, Any]) -> list[str]:
+    """左右のある特徴を持つ子だけに、左右の基準を足す（#25 の追加 B）。
+
+    DB の左右（Laterality）は本人の左右。画像モデルは「right shoulder」を画面の右と読み、57 の腕章・
+    ポニーテール・片耳を 12 件とも本人の左へ描いた（逆向きは 0 件）。参照画像は本人の右（画面の左）なので、
+    文の読み違いで鏡写しになる。
+    """
+    fields = ("identity_tags", "silhouette_features", "form_features", "attached_items", "appearance_details")
+    if not any(_SIDED.search(text) for field in fields for text in character.get(field) or []):
+        return []
+    return [
+        "- 左右はすべてキャラクター本人の左右。正面や斜め前から見た図では、本人の右側（右腕・右耳など）は画面の左側に、"
+        "本人の左側は画面の右側に来る。背面から見た図では逆になる。",
+        "- 片側だけの特徴（腕章・番号・髪の結び目・片耳の模様など）は、参照画像と同じ側の体に描く。鏡写しにしない。",
+        "Left and right always mean the character's own left and right. In front and three-quarter front views the"
+        " character's right side appears on the LEFT of the image and the left side on the right; in back views it is"
+        " the other way round. Put one-sided features on the same side of the body as in the references; never mirror"
+        " them.",
+    ]
+
+
 def _keep_block(character: dict[str, Any], spec: dict[str, Any] | None = None) -> list[str]:
     if spec and objects.is_object(spec):
         number_ja, number_en = _number_rule(spec, "物の表面")
@@ -152,7 +177,7 @@ def _keep_block(character: dict[str, Any], spec: dict[str, Any] | None = None) -
             f" their hues. {number_en} Draw each marking once. Keep the ear type, tail type and exact tail count"
             " countable.",
         ]
-        return lines + [f"- {item}" for item in character["immutable_constraints"]]
+        return lines + side_lines(character) + [f"- {item}" for item in character["immutable_constraints"]]
     number_ja, number_en = _number_rule(spec, "形状の表面")
     corefolder = character.get("form") == "corefolder"
     lines = [
@@ -169,7 +194,7 @@ def _keep_block(character: dict[str, Any], spec: dict[str, Any] | None = None) -
         " Duplicate markings are prohibited only within each individual figure in each state or view;"
         " repeat the same marking in other states or views as needed.",
     ]
-    lines += [f"- {item}" for item in character["immutable_constraints"]]
+    lines += side_lines(character) + [f"- {item}" for item in character["immutable_constraints"]]
     return lines
 
 
