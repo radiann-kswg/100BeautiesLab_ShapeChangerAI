@@ -667,6 +667,46 @@ def test_checklist_hidden_numbers_extra_tails_and_joint_final_review():
     assert set(meta["stages"]["stage5"]["inspection"]["joint_01.png"]) == {"85(ハッコ)", "73(ナトミ)"}
 
 
+def _joint_final_review(outcomes):
+    vision = _fake_vision([_OK, _OK])
+    vision.final = list(outcomes)
+    with tempfile.TemporaryDirectory() as tmp:
+        result = shape_pipeline.run_pipeline(["--joint=85:0,73:3", "--rough-count=1", "--skip-canva", f"--out={tmp}"],
+                                             generate=_FakeGenerator(), vision=vision)
+        meta = json.loads((Path(result["run_dir"]) / "run_meta.json").read_text(encoding="utf-8"))
+        assert Path(result["finals"][0]).is_file()
+    assert meta["status"] == result["status"]
+    assert meta["issues"] == result.get("issues", {})
+    return result
+
+
+def test_joint_final_reports_each_uninspected_member():
+    refused = ProviderError("inspection refused")
+    for outcomes, missing in (([refused, _OK], ["85(ハッコ)"]), ([refused, refused], ["85(ハッコ)", "73(ナトミ)"])):
+        result = _joint_final_review(outcomes)
+        assert result["status"] == "ok_with_issues"
+        assert "final_retries" not in result
+        warnings = result["issues"]["joint_01.png"]
+        assert len(warnings) == len(missing)
+        for name in missing:
+            assert any(name in warning and "未確認" in warning for warning in warnings)
+            assert result["final_inspection"]["joint_01.png"][name]["error"] == "inspection refused"
+
+
+def test_joint_retry_requires_complete_inspection_before_replacing_original():
+    defect = {**_OK, "shape_issues": ["脚: 箱から出ている"]}
+    refused = ProviderError("inspection refused")
+    for retry in ([refused, _OK], [_OK, refused], [refused, refused]):
+        result = _joint_final_review([defect, _OK, *retry])
+        assert result["final_retries"][0]["kept"] == "joint_01.png"
+        assert result["issues"]["joint_01.png"] == ["85(ハッコ): 脚: 箱から出ている"]
+        assert result["status"] == "ok_with_issues"
+
+    result = _joint_final_review([defect, refused, _OK, _OK])
+    assert result["final_retries"][0]["kept"] == "joint_01_retry_01.png"
+    assert result["status"] == "ok"
+
+
 def test_joint_run_keeps_same_slug_characters_in_separate_directories():
     generator = _FakeGenerator()
     base_vision = _fake_vision([_OK, _OK])

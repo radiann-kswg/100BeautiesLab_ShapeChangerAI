@@ -58,7 +58,7 @@ from .correction_generator import (
     correct_roughs, final_issues, inspect_final, inspect_joint_member, inspect_joint_mixing, retry_issues,
 )
 from .design_reference import Confirm, ReferenceCancelled, Vision, observation_block, observe_design
-from .final_generator import JOINT_HEADER, SINGLE_HEADER, generate_finals, rough_reference
+from .final_generator import JOINT_HEADER, SINGLE_HEADER, IncompleteReview, generate_finals, rough_reference
 from .input_images import for_stage
 from .prompt_builder import ITERATE_ROLE, LAYOUT_ASPECT, LAYOUTS, build_joint_prompt, build_prompt
 
@@ -876,16 +876,17 @@ def execute(
         # 形状の指摘（「絵の描かれた板」など）が出た清書は、generate_finals が 1 回だけやり直す
         inspected: dict[str, dict[str, Any]] = {}
 
-        def joint_review(image: Path) -> list[str] | None:
+        def joint_review(image: Path) -> list[str] | IncompleteReview:
             """合同の清書を 1 体ずつ検査する。ラフで通った特徴が清書で崩れたら、1 回だけやり直させる。"""
             names = [subject.character["name_ja"] for subject in plan.subjects]
             members: dict[str, dict[str, Any]] = {}
             retry: list[str] = []
-            for subject in plan.subjects:
-                name = subject.character["name_ja"]
+            labels = [f"{name}（{index}体目）" if names.count(name) > 1 else name
+                      for index, name in enumerate(names, start=1)]
+            for index, (name, subject) in enumerate(zip(labels, plan.subjects)):
                 found = inspect_joint_member(image, character=subject.character, spec=subject.spec,
                                              design=designs[subject.key], references=subject.references,
-                                             others=[other for other in names if other != name], vision=vision)
+                                             others=names[:index] + names[index + 1:], vision=vision)
                 members[name] = found
                 if found["skipped"]:
                     print(f"[WARN] Stage 5: {image.name} の {name} を検査できませんでした: {found.get('error', '')}")
@@ -894,7 +895,7 @@ def execute(
                     print(f"[WARN] Stage 5: {image.name} の {name} に指摘がありました: {' / '.join(final_issues(found))}")
                 retry += [f"{name}: {issue}" for issue in retry_issues(found)]
             inspected[image.name] = members
-            return None if all(found["skipped"] for found in members.values()) else retry
+            return IncompleteReview(retry) if any(member["skipped"] for member in members.values()) else retry
 
         def review(image: Path) -> list[str] | None:
             found = inspect_final(image, character=first.character, spec=first.spec, layout=args.layout,
@@ -938,10 +939,16 @@ def execute(
         stages["stage5"]["mixing"] = summary["mixing"] = mixing
         issues = {}
         for path in stage5["synth"]:
-            found = [f"{name}: {item}" for name, member in inspected.get(path.name, {}).items()
-                     for item in final_issues(member)]
-            if found + mixing[path.name]["mixed"]:
-                issues[path.name] = mixing[path.name]["mixed"] + found
+            mix = mixing[path.name]
+            found = list(mix["mixed"])
+            if mix["skipped"]:
+                found.append("未確認: キャラクター間の取り違えを検査できませんでした。")
+            for name, member in inspected[path.name].items():
+                if member["skipped"]:
+                    found.append(f"{name}: 未確認: このキャラクターを検査できませんでした。")
+                found.extend(f"{name}: {item}" for item in final_issues(member))
+            if found:
+                issues[path.name] = found
     else:
         issues = {path.name: final_issues(inspected[path.name]) for path in stage5["synth"]
                   if path.name in inspected and final_issues(inspected[path.name])}

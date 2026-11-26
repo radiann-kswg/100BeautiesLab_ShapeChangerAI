@@ -142,7 +142,9 @@ def test_job_and_run_record_preserve_failed_joint_inspection_per_image():
         meta = json.loads((run_dir / "run_meta.json").read_text(encoding="utf-8"))
 
     expected = {"mixed": [], "skipped": True, "error": "vision down"}
-    assert done["status"] == "succeeded" and result["status"] == "ok"
+    assert done["status"] == "succeeded" and result["status"] == meta["status"] == "ok_with_issues"
+    assert "取り違え" in result["message"] and "未確認" in result["message"]
+    assert result["issues"] == meta["issues"]
     assert result["mixing"] == {"joint_01.png": expected}
     assert meta["stages"]["stage5"]["mixing"] == {"joint_01.png": expected}
 
