@@ -352,6 +352,14 @@ class Plan:
         return len(self.subjects) > 1
 
     @property
+    def tripo_note(self) -> str | None:
+        if not self.args.tripo_check:
+            return None
+        if self.joint or self.args.quick:
+            return "--tripo-check は 1 体の 5 段階の実行だけで行います。この実行では省きます。"
+        return "対象清書ごとに利用可能残高20クレジット以上で3D化・画像検査を行います。"
+
+    @property
     def aspect(self) -> str:
         return "3:2" if self.joint else LAYOUT_ASPECT[self.args.layout]
 
@@ -1031,8 +1039,6 @@ def _plan_warnings(plan: Plan) -> list[str]:
             warnings.append(f"{subject.character['name_ja']} は参照画像なしで生成します。")
     if plan.joint and any(image["kind"] == "markup" for image in plan.images):
         warnings.append("合同生成では、入力画像を清書（Stage 5）でだけ使います。赤入れが反映されたかの検査は行いません。")
-    if plan.args.tripo_check and (plan.joint or plan.args.quick):
-        warnings.append("--tripo-check は 1 体の 5 段階の実行だけで行います。この実行では省きます。")
     return warnings
 
 
@@ -1058,7 +1064,7 @@ def describe_plan(plan: Plan) -> dict[str, Any]:
         "retry_of": plan.retry_of, "iteration": plan.iteration or None, "revisions": plan.revisions,
         "max_generated_images": plan.max_generated_images,
         "tripo_check": bool(args.tripo_check and not plan.joint and not args.quick),
-        "tripo_note": "対象清書ごとに利用可能残高20クレジット以上で3D化・画像検査" if args.tripo_check and not plan.joint and not args.quick else None,
+        "tripo_note": plan.tripo_note,
         "warnings": _plan_warnings(plan),
         "subjects": [{"character": subject.character["name_ja"],
                       "shape": shape_label(subject.spec),
@@ -1184,6 +1190,8 @@ def run(argv: list[str] | None = None, *, ask: Callable[..., dict[str, Any]] | N
         print(f"[INFO] {interpretation['note']}")
     for warning in _plan_warnings(plan):
         print(f"[WARN] {warning}")
+    if args.dry_run and plan.tripo_note:
+        print(f"[INFO] Tripo: {plan.tripo_note}")
     model = "injected" if hooks.get("generate") else _provider(args.provider)[2]
     print(f"[INFO] {plan.label}（{args.layout} / {args.provider} / {model}）")
     if args.quick:

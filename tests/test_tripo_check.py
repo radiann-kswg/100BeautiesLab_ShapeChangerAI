@@ -98,9 +98,9 @@ def test_check_skips_kept_limbs_and_survives_tripo_failures():
     assert failed["skipped"] is True and "401 Unauthorized" in failed["error"]
 
 
-def test_dry_run_warns_that_quick_runs_skip_the_tripo_check():
+def test_dry_run_explains_that_quick_runs_skip_the_tripo_check():
     code, out, _ = _run(["--badge", "57", "--mode", "4", "--quick", "--tripo-check", "--dry-run"])
-    assert code == 0 and "--tripo-check は 1 体の 5 段階の実行だけで行います" in out
+    assert code == 0 and "[INFO] Tripo: --tripo-check は 1 体の 5 段階の実行だけで行います" in out
 
 
 def test_low_balance_skips_model_and_vision():

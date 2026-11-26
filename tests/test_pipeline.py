@@ -48,8 +48,11 @@ def test_dry_run_prints_prompt_and_writes_nothing():
 
 
 def test_inspection_describes_body_relative_sides_only_when_specified():
-    character = {"appearance_details": ["armband on right shoulder"], "tails": [], "palette": []}
-    assert "本人の右側" in "\n".join(correction_generator._identity_lines(character))
+    character = {"appearance_details": ["armband on character's Right shoulder"], "tails": [], "palette": [],
+                 "immutable_constraints": []}
+    inspection = "\n".join(correction_generator._identity_lines(character))
+    assert "本人の右側" in inspection and "体を画面の右へ向け" not in inspection
+    assert "向きが指定されていない場合" in "\n".join(prompt_builder._keep_block(character))
     character["appearance_details"] = ["bright armband"]
     assert "本人の右側" not in "\n".join(correction_generator._identity_lines(character))
 
