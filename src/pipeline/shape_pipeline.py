@@ -288,6 +288,9 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--quick", action="store_true",
                      help="検査なしで 1 回だけ生成する（Stage 1 のプロンプトをそのまま使う。加筆の起点があれば、その編集 1 回）")
     run.add_argument("--skip-canva", action="store_true", help="Stage 5 の Canva 仕上げを省く")
+    run.add_argument("--tripo-check", action="store_true",
+                     help="完成画像を Tripo で 3D にし、収納・非表示の手足が形の外へ出ていないかを記録する"
+                          "（1 体のみ。1 枚 20 クレジット前後・2 分ほど。やり直しには使わない）")
     run.add_argument("--revisions", default="", help="再生成で変えた点（; 区切り）")
     run.add_argument("--retry-of", default="", help="再生成元の実行フォルダー（記録用）")
     run.add_argument("--overrides", default="", help=argparse.SUPPRESS)   # 改稿で上書きした指定（記録用。コネクタが渡す）
@@ -980,10 +983,33 @@ def execute(
     stages["stage5"]["inspection"] = summary["final_inspection"] = inspected
     if stage5["retries"]:
         stages["stage5"]["retries"] = summary["final_retries"] = stage5["retries"]
+    if args.tripo_check:
+        stages["stage5"]["structure"] = summary["structure_check"] = _structure_check(
+            plan, stage5["synth"], run_dir / "stage5_final" / "structure", vision)
     # 指摘が残った完成画像は、完成画像として返しつつ ok と分ける（一覧だけで気付けるように）
     return finish("partial" if errors else "ok_with_issues" if issues else "ok", finals, errors,
                   {"model": model, "api_mode": api_mode, "stages": stages, "issues": issues,
                    "design_observations": {subject.key: block for subject, block, _, _ in best if block}})
+
+
+def _structure_check(plan: Plan, finals: list[Path], out_dir: Path, vision: Vision) -> dict[str, Any]:
+    """``--tripo-check``: 完成画像を Tripo で 3D にし、手足が形の外へ出ていないかを記録する（#25）。
+
+    記録だけで、やり直しや ok / ok_with_issues の判定には使わない。合同の絵は 1 枚に複数の形が入るので対象外。
+    """
+    if plan.joint:
+        print("[INFO] Tripo の構造確認は 1 体の実行だけで行います。合同の絵では省きました。")
+        return {}
+    from ..tripo import structure
+    results: dict[str, Any] = {}
+    for path in finals:
+        print(f"[INFO] Tripo: {path.name} を 3D にして、手足が形の外へ出ていないかを確かめます。")
+        found = results[path.name] = structure.check(path, spec=plan.subjects[0].spec, out_dir=out_dir, vision=vision)
+        if found["skipped"]:
+            print(f"[WARN] Tripo: {path.name} を確かめられませんでした: {found['error']}")
+        elif found["outside"] or found["unclear"]:
+            print(f"[WARN] Tripo: {path.name} — " + (" / ".join(found["outside"]) or "3D が崩れて判断できませんでした"))
+    return results
 
 
 def _overrides(args: argparse.Namespace) -> dict[str, Any]:
@@ -1005,6 +1031,8 @@ def _plan_warnings(plan: Plan) -> list[str]:
             warnings.append(f"{subject.character['name_ja']} は参照画像なしで生成します。")
     if plan.joint and any(image["kind"] == "markup" for image in plan.images):
         warnings.append("合同生成では、入力画像を清書（Stage 5）でだけ使います。赤入れが反映されたかの検査は行いません。")
+    if plan.args.tripo_check and (plan.joint or plan.args.quick):
+        warnings.append("--tripo-check は 1 体の 5 段階の実行だけで行います。この実行では省きます。")
     return warnings
 
 

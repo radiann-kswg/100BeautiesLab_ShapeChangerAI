@@ -63,6 +63,10 @@ for name in $SECRETS; do
     || die "Secret Manager から $name を読めません（VM のサービスアカウントの権限とスコープを確認）。"
   printf '%s=%s\n' "$name" "$value" >> "$tmp"
 done
+# 任意: Tripo の構造確認（--tripo-check）。無ければ入れない
+if value=$(gcloud secrets versions access latest --secret=TRIPO_API_KEY 2>/dev/null); then
+  printf '%s=%s\n' TRIPO_API_KEY "$value" >> "$tmp"
+fi
 printf '%s\n' "OUTPUT_SINK=drive" "MCP_TRANSPORT=stdio" >> "$tmp"
 [ -z "$kept" ] || printf '%s\n' "$kept" >> "$tmp"
 install -m 600 "$tmp" "$APP_DIR/.env"

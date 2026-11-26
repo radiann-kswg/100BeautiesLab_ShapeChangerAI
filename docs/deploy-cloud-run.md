@@ -78,6 +78,8 @@ python deploy/deploy_cloud_run.py                # ビルドして配置する
 
 このサービスアカウントは、Secret Manager の一覧とプロジェクト番号を読めない。そのため、issuer の URL とバケット名はシークレットから渡し、Canva の連携（`SHAPECHANGE_CANVA_*`）は既定では渡さない。4 件を Secret Manager に登録したあとは、ワークフローの配置のステップに環境変数 `DEPLOY_CANVA_SECRETS: "1"` を足す。
 
+Tripo の構造確認（`tripo_check`）の鍵 `TRIPO_API_KEY` も同じ扱いにする。GitHub のリポジトリシークレットに置いても Cloud Run には届かない。Secret Manager の `TRIPO_API_KEY` は GeneratorsAI の配置が GitHub のシークレットから同期し（GeneratorsAI PR #49）、両サービス共通の実行サービスアカウントに読み取りが付いているので、ワークフローの配置のステップで `DEPLOY_TRIPO_SECRET: "1"` を指定して参照する（2026-11-26 に設定）。鍵を入れ替えるときは、GeneratorsAI のリポジトリシークレットを更新して GeneratorsAI を配置し直す。鍵が無いと、`tripo_check` は「確かめられませんでした」と記録され、生成そのものは続く。
+
 ## 入力画像の置き場
 
 入力画像は、バケットのライフサイクルで 7 日後に消す。この設定はバケットに 1 回入れればよく、配置のたびには要らない。2026-11-20 に、下のルールを入れた（それまでライフサイクルの設定は無かった）。

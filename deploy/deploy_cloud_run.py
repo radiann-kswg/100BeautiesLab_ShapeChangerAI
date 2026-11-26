@@ -55,6 +55,8 @@ SECRETS = ["MCP_AUTH_PASSPHRASE", "GEMINI_API_KEY", "OPENAI_API_KEY", "DRIVE_FOL
 # （登録は python -m src.tools.refresh_canva_token --push-secrets）
 CANVA_SECRETS = ["SHAPECHANGE_CANVA_ACCESS_TOKEN", "SHAPECHANGE_CANVA_REFRESH_TOKEN",
                  "SHAPECHANGE_CANVA_CLIENT_ID", "SHAPECHANGE_CANVA_CLIENT_SECRET"]
+# Tripo の構造確認（任意。tripo_check）。GitHub のリポジトリシークレットは Cloud Run に届かないので、Secret Manager に置く
+TRIPO_SECRETS = ["TRIPO_API_KEY"]
 
 
 def _git(*args: str) -> str:
@@ -124,28 +126,38 @@ def bucket() -> str:
     return name
 
 
-def canva_secrets() -> list[str]:
-    """Canva の連携の 4 件が Secret Manager にそろっていれば、その名前を返す。欠けていれば渡さない
+def optional_secrets(names: list[str], flag: str, label: str, without: str) -> list[str]:
+    """任意の連携のシークレットが Secret Manager にそろっていれば、その名前を返す。欠けていれば渡さない
     （無いシークレットを指定すると、リビジョンを作れずデプロイが失敗する）。
 
     GitHub Actions のサービスアカウントはシークレットの一覧を読めない。一覧を読めないときは渡さず、
-    環境変数 DEPLOY_CANVA_SECRETS=1 のときは確かめずに渡す（4 件を登録したあとに、ワークフローで指定する）。
+    環境変数 ``flag``=1 のときは確かめずに渡す（登録したあとに、ワークフローで指定する）。
     """
-    if os.getenv("DEPLOY_CANVA_SECRETS", "").strip() == "1":
-        print("Canva の連携（SHAPECHANGE_CANVA_*）を渡します（DEPLOY_CANVA_SECRETS=1）。")
-        return CANVA_SECRETS
+    if os.getenv(flag, "").strip() == "1":
+        print(f"{label}を渡します（{flag}=1）。")
+        return names
     try:
         listed = gcloud("secrets", "list", "--format=value(name.basename())", capture=True)
     except subprocess.CalledProcessError:
-        print("Canva の連携は渡しません（Secret Manager の一覧を読めません）。Canva 仕上げは省かれます。")
+        print(f"{label}は渡しません（Secret Manager の一覧を読めません）。{without}")
         return []
     registered = set(listed.split())
-    missing = [name for name in CANVA_SECRETS if name not in registered]
+    missing = [name for name in names if name not in registered]
     if missing:
-        print(f"Canva の連携は渡しません（Secret Manager に無い: {', '.join(missing)}）。Canva 仕上げは省かれます。")
+        print(f"{label}は渡しません（Secret Manager に無い: {', '.join(missing)}）。{without}")
         return []
-    print("Canva の連携（SHAPECHANGE_CANVA_*）を渡します。")
-    return CANVA_SECRETS
+    print(f"{label}を渡します。")
+    return names
+
+
+def canva_secrets() -> list[str]:
+    return optional_secrets(CANVA_SECRETS, "DEPLOY_CANVA_SECRETS", "Canva の連携（SHAPECHANGE_CANVA_*）",
+                            "Canva 仕上げは省かれます。")
+
+
+def tripo_secrets() -> list[str]:
+    return optional_secrets(TRIPO_SECRETS, "DEPLOY_TRIPO_SECRET", "Tripo の鍵（TRIPO_API_KEY）",
+                            "tripo_check は「確かめられませんでした」になります。")
 
 
 def issuer_url() -> str:
@@ -171,7 +183,7 @@ def deploy(commit: str, *, source: Path | None = None, image: str = "") -> str:
     url = issuer_url()
     env = ",".join(f"{key}={value}" for key, value in
                    {**ENV_VARS, "GCS_BUCKET": bucket(), "MCP_ISSUER_URL": url}.items())
-    secrets = ",".join(f"{name}={name}:latest" for name in SECRETS + canva_secrets())
+    secrets = ",".join(f"{name}={name}:latest" for name in SECRETS + canva_secrets() + tripo_secrets())
     target = f"--image={image}" if image else f"--source={source}"
     gcloud("run", "deploy", SERVICE, target, f"--region={REGION}", "--port=8080",
            "--allow-unauthenticated", "--min-instances=0", "--max-instances=1", "--memory=1Gi", "--timeout=3600",

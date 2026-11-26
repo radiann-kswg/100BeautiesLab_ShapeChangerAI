@@ -1,0 +1,109 @@
+"""--tripo-check（完成画像を Tripo で 3D にして手足を確かめる）の回帰テスト。Tripo も Vision も呼ばない。
+
+    python tests/test_tripo_check.py
+"""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+_ROOT = Path(__file__).resolve().parents[1]
+for path in (_ROOT, Path(__file__).resolve().parent):
+    if str(path) not in sys.path:
+        sys.path.insert(0, str(path))
+
+from src.tripo import structure  # noqa: E402
+from test_pipeline import _OK, _FakeGenerator, _fake_vision, _run  # noqa: E402
+
+_SPHERE = {"name_ja": "真球", "limbs": {"arms": "fold", "legs": "fold"}}
+
+
+def _fake_build(calls):
+    def build(image, out_dir):
+        out_dir.mkdir(parents=True, exist_ok=True)
+        preview = out_dir / f"{image.stem}_tripo.png"
+        preview.write_bytes(b"\x89PNG\r\n\x1a\n")
+        calls.append(image.name)
+        return {"task_id": "task-1", "preview": preview}
+    return build
+
+
+def _with_tripo(vision, answer):
+    """3D との見比べの問いにだけ ``answer`` を返し、ほかはパイプライン用の偽の Vision に渡す。"""
+    asked = []
+
+    def wrapped(text, images):
+        if "3D モデルにして描画" in text:
+            asked.append({"text": text, "labels": [label for label, _ in images]})
+            return answer
+        return vision(text, images)
+    wrapped.asked = asked
+    return wrapped
+
+
+def test_tripo_check_records_limbs_outside_without_changing_the_result():
+    calls, original = [], structure.build_3d
+    structure.build_3d = _fake_build(calls)
+    try:
+        vision = _with_tripo(_fake_vision([_OK, _OK, _OK]), {"outside": ["球の下に足が 2 つ出ている"], "unclear": False})
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, _ = _run(["--badge", "57", "--mode", "4", "--out", tmp, "--skip-canva", "--tripo-check"],
+                                generate=_FakeGenerator(), vision=vision)
+            (run_dir,) = Path(tmp).iterdir()
+            meta = json.loads((run_dir / "run_meta.json").read_text(encoding="utf-8"))
+            preview = run_dir / "stage5_final" / "structure" / "mode04_NumberTales-57_01_tripo.png"
+            assert preview.is_file()
+    finally:
+        structure.build_3d = original
+    assert code == 0 and meta["status"] == "ok"      # 記録だけ。状態もやり直しも変えない
+    assert calls == ["mode04_NumberTales-57_01.png"]
+    found = meta["stages"]["stage5"]["structure"]["mode04_NumberTales-57_01.png"]
+    assert found == {"skipped": False, "task_id": "task-1", "preview": "mode04_NumberTales-57_01_tripo.png",
+                     "outside": ["球の下に足が 2 つ出ている"], "unclear": False}
+    assert "球の下に足が 2 つ出ている" in out
+    (asked,) = vision.asked
+    assert asked["labels"] == ["1 枚目: イラスト", "2 枚目: 3D"]
+    assert "腕は胴体へ収納" in asked["text"] and "脚は胴体へ収納" in asked["text"] and "イズナ" not in asked["text"]
+
+
+def test_tripo_is_not_called_without_the_flag():
+    calls, original = [], structure.build_3d
+    structure.build_3d = _fake_build(calls)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            code, _, _ = _run(["--badge", "57", "--mode", "4", "--out", tmp, "--skip-canva"],
+                              generate=_FakeGenerator(), vision=_fake_vision([_OK, _OK, _OK]))
+            (run_dir,) = Path(tmp).iterdir()
+            meta = json.loads((run_dir / "run_meta.json").read_text(encoding="utf-8"))
+    finally:
+        structure.build_3d = original
+    assert code == 0 and calls == [] and "structure" not in meta["stages"]["stage5"]
+
+
+def test_check_skips_kept_limbs_and_survives_tripo_failures():
+    def vision(text, images):
+        raise AssertionError("呼ばれないはず")
+
+    def broken(image, out_dir):
+        raise RuntimeError("401 Unauthorized")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        image, out_dir = Path(tmp) / "final.png", Path(tmp) / "structure"
+        kept = structure.check(image, spec={"limbs": {"arms": "keep", "legs": "keep"}}, out_dir=out_dir,
+                               vision=vision, build=broken)
+        failed = structure.check(image, spec=_SPHERE, out_dir=out_dir, vision=vision, build=broken)
+    assert kept["skipped"] is True and "収納・非表示の手足が無い" in kept["error"]
+    assert failed["skipped"] is True and "401 Unauthorized" in failed["error"]
+
+
+def test_dry_run_warns_that_quick_runs_skip_the_tripo_check():
+    code, out, _ = _run(["--badge", "57", "--mode", "4", "--quick", "--tripo-check", "--dry-run"])
+    assert code == 0 and "--tripo-check は 1 体の 5 段階の実行だけで行います" in out
+
+
+if __name__ == "__main__":
+    from _runner import run_module_tests
+
+    run_module_tests(globals())
