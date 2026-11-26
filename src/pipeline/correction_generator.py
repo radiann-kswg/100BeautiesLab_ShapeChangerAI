@@ -53,6 +53,12 @@ _LAYOUT_NOTE = {
 }
 
 
+#: 検査の文で対象を呼ぶ言い方。キャラクター名は書かない。gpt-4o は名前の付いた絵を「特定のキャラクターの識別」と
+#: 読んで検査を断ることがある（2026-11-26 の 57 の真球で「can't help with identifying or analyzing images of
+#: specific characters」。#25 の 6）。見分ける特徴は [キャラクターの識別特徴] に文字で渡すので、名前は要らない
+_SUBJECT = "依頼者のオリジナルキャラクター"
+
+
 def _identity_lines(character: dict[str, Any]) -> list[str]:
     identity = [f"- {line}" for line in character["appearance_details"]]
     identity += [f"- 尾の構造: {line}" for line in character["tails"]]
@@ -198,7 +204,7 @@ def _object_inspection_prompt(character: dict[str, Any], spec: dict[str, Any], d
         if cue_rules.is_scene(spec) else "見切れ、物が 2 つ以上描かれている、破綻した描写を入れる。"
     )
     parts = [
-        f"あなたはイラストの検査係です。1 枚目の画像は、{character['name_ja']} が"
+        f"あなたはイラストの検査係です。1 枚目の画像は、{_SUBJECT}が"
         f"「{name}」という物になった姿（物品化）として生成されたラフです。{_layout_note(spec, 'single')}",
         "[変形先の物の指定]\n" + "\n".join(target),
         "[キャラクターの識別特徴（物の表面へ移す手がかり）]\n" + "\n".join(_identity_lines(character)),
@@ -270,7 +276,7 @@ def _inspection_prompt(character: dict[str, Any], spec: dict[str, Any], layout: 
     identity = _identity_lines(character)
 
     parts = [
-        f"あなたはイラストの検査係です。1 枚目の画像は、{character['name_ja']} が"
+        f"あなたはイラストの検査係です。1 枚目の画像は、{_SUBJECT}が"
         f"「{spec['name_ja']}」へ形状変化した姿として生成されたラフです。{_layout_note(spec, layout)}",
         "[形状の指定]\n" + "\n".join(shape),
         "[キャラクターの識別特徴]\n" + "\n".join(identity),
@@ -380,7 +386,7 @@ def inspect_joint_mixing(image: Path, characters: list[dict[str, Any]], vision: 
 _MEASURE_PROMPT = (
     "この画像に描かれているものを、見えているとおりに数えて答えてください。"
     "推測や、キャラクターの設定についての知識は使わないでください。\n"
-    "- tail_tips: 動物の尾の先端を 1 本ずつ、画像の中の位置（例: 左上、背もたれの右端）と一緒に挙げる。先端が見えているもの"
+    "- tail_tips: 動物の尾の先端を 1 本ずつ、画像の中の位置（例: 左上、右端の中ほど）と一緒に挙げる。先端が見えているもの"
     "だけ。尾は、根元から先端へ細くなる毛の束。髪の房・リボン・衣装の飾り・物の房飾りは尾に入れない。無ければ空配列\n"
     "- figure_count: 描かれているキャラクターの体数\n"
     "- numbers: 絵の中に描かれた数字（番号）を 1 つずつ、書かれている文字・位置・大きさと一緒に挙げる。"

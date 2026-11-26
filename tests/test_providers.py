@@ -104,6 +104,41 @@ def test_unreadable_reference_is_dropped_with_a_warning():
     assert [ref["rel"] for ref, _, _ in loaded] == ["ref.png"] and "broken.png" in out.getvalue()
 
 
+def test_vision_asks_once_more_after_a_refusal():
+    # #25 の 6: 2026-11-26 に gpt-4o が検査と数え上げを断った。何の検査かを書き添えて 1 回だけ聞き直す
+    from src.openai import vision
+
+    for answers, expected in ((["", '{"tail_tips": []}'], {"tail_tips": []}),
+                              (["I'm sorry, I can't help with that.", "I'm sorry."], None)):
+        calls: list = []
+
+        class Completions:
+            def create(self, **kwargs):
+                calls.append(kwargs)
+                message = types.SimpleNamespace(content=answers.pop(0), refusal="refused")
+                return types.SimpleNamespace(choices=[types.SimpleNamespace(message=message)])
+
+        module = types.ModuleType("openai")
+        module.OpenAI = lambda **kw: types.SimpleNamespace(chat=types.SimpleNamespace(completions=Completions()))
+        original = sys.modules.get("openai")
+        sys.modules["openai"] = module
+        try:
+            with tempfile.TemporaryDirectory() as tmp, _Env(OPENAI_API_KEY="k"):
+                ref = _reference(Path(tmp))[0]
+                try:
+                    result = vision.ask_json("数えて", [("画像", ref["path"])])
+                except ProviderError:
+                    result = None
+        finally:
+            if original is None:
+                sys.modules.pop("openai", None)
+            else:
+                sys.modules["openai"] = original
+        assert result == expected and len(calls) == 2
+        first, second = (call["messages"][0]["content"] for call in calls)
+        assert first[0]["text"] == "数えて" and second[0]["text"].startswith("[補足]") and second[1:] == first[1:]
+
+
 def test_vision_sends_labelled_images_and_requires_a_json_object():
     from src.openai import vision
 
@@ -129,6 +164,7 @@ def test_vision_sends_labelled_images_and_requires_a_json_object():
                 pass
             else:
                 raise AssertionError("JSON オブジェクトでない応答が通った")
+        assert calls[0]["temperature"] == 0 and len(calls) == 2     # JSON の配列は断りではないので聞き直さない
         content = calls[0]["messages"][0]["content"]
         assert [part["type"] for part in content] == ["text", "text", "image_url"]
         assert content[1]["text"] == "公式画像" and content[2]["image_url"]["url"].startswith("data:image/png;base64,")

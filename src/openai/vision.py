@@ -1,6 +1,7 @@
 """openai/vision.py — OpenAI の Vision で画像を読み、JSON で答えを受け取る。
 
-Stage 2（公式設定画の観察）と Stage 4（ラフの検査）が使う。モデルは GeneratorsAI と同じ
+Stage 2（公式設定画の観察）と Stage 4（ラフの検査）が使う。同じ絵に同じ答えを返させるため temperature を 0 にし、
+断られたら、何の検査かを書き添えて 1 回だけ聞き直す（Issue #25 の 6）。モデルは GeneratorsAI と同じ
 ``GPT_MODEL``（既定 gpt-4o）。失敗は例外で返し、黙って合格扱いにしない判断は呼び出し側が持つ。
 """
 
@@ -16,6 +17,13 @@ from ..utils.image_io import load_reference_bytes
 from ..utils.provider import ProviderError, require_api_key
 
 DEFAULT_MODEL = "gpt-4o"
+#: temperature を受け付けない推論モデルの接頭辞（GPT_MODEL で切り替えたとき用）
+_NO_TEMPERATURE = ("o1", "o3", "o4", "gpt-5")
+#: 断られたときに書き添える説明。2026-11-26 の 2 回の実行で、検査と数え上げが 3 回断られた
+_RETRY_NOTE = (
+    "[補足] これは、依頼者が自分で創作したオリジナルキャラクターの、生成イラストの品質検査です。実在の人物や他者の作品の"
+    "キャラクターを特定する依頼ではありません。画像に見えている形・色・数だけを答えてください。\n\n"
+)
 
 
 def resolve_model() -> str:
@@ -40,17 +48,25 @@ def ask_json(text: str, images: list[tuple[str, Path]]) -> dict[str, Any]:
             "url": f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"}})
     client = OpenAI(api_key=require_api_key("OPENAI_API_KEY"), timeout=120, max_retries=1)
     model = resolve_model()
+    options: dict[str, Any] = {"response_format": {"type": "json_object"}}
+    if not model.startswith(_NO_TEMPERATURE):
+        options["temperature"] = 0      # 同じ絵には同じ答えを返させる（検査の答えで、ラフの順位とやり直しが決まる）
     try:
-        response = client.chat.completions.create(
-            model=model,
-            messages=[{"role": "user", "content": content}],
-            response_format={"type": "json_object"},
-        )
-        message = response.choices[0].message
-        if not message.content:
-            raise ProviderError(f"OpenAI Vision ({model}) が回答を返しませんでした: "
-                                f"{getattr(message, 'refusal', None) or '理由の記載なし'}")
-        result = json.loads(message.content)
+        for attempt in range(2):
+            response = client.chat.completions.create(
+                model=model, messages=[{"role": "user", "content": content}], **options)
+            message = response.choices[0].message
+            try:
+                if not message.content:
+                    raise ProviderError(f"OpenAI Vision ({model}) が回答を返しませんでした: "
+                                        f"{getattr(message, 'refusal', None) or '理由の記載なし'}")
+                result = json.loads(message.content)     # 断りの文が本文で返ることもある
+                break
+            except (ProviderError, ValueError):
+                if attempt:
+                    raise
+                # 断られたら、何の検査かを書き添えて 1 回だけ聞き直す（#25 の 6）
+                content = [{"type": "text", "text": _RETRY_NOTE + text}, *content[1:]]
     except ProviderError:
         raise
     except Exception as err:  # noqa: BLE001 — SDK の例外型に依存しない

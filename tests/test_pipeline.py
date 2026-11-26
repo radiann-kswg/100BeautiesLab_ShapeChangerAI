@@ -302,6 +302,8 @@ def test_five_stages_inspect_fix_and_finalize():
     # 検査には形状の指定と公式画像を渡している
     inspection = next(call for call in vision.seen if "検査係" in call["text"])
     assert "全身が一つの真球になる" in inspection["text"] and inspection["labels"][0] == "検査対象のラフ"
+    # 検査の文にキャラクター名を書かない（名前があると gpt-4o が「特定のキャラクターの識別」として断る。#25 の 6）
+    assert "イズナ" not in inspection["text"] and "依頼者のオリジナルキャラクター" in inspection["text"]
     assert any("Canva" in note for note in meta["stages"]["stage5"]["notes"])   # 連携が無ければ省いたと記録する
 
 
