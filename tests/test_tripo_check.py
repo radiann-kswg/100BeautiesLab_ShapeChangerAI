@@ -108,6 +108,7 @@ def test_low_balance_skips_model_and_vision():
 
     client = AsyncMock()
     client.get_balance.return_value.balance = 19
+    client.get_balance.return_value.frozen = 10
     client.__aenter__.return_value = client
     vision = Mock()
     with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", {"TRIPO_API_KEY": "test-only"}), patch("tripo3d.TripoClient", return_value=client):
@@ -115,6 +116,22 @@ def test_low_balance_skips_model_and_vision():
     assert result["skipped"] and "20" in result["error"]
     client.image_to_model.assert_not_awaited()
     vision.assert_not_called()
+
+
+def test_frozen_credits_are_not_deducted_from_available_balance_twice():
+    from unittest.mock import AsyncMock, patch
+    from tripo3d import TaskStatus
+
+    client = AsyncMock()
+    client.__aenter__.return_value = client
+    client.get_balance.return_value.balance = 25
+    client.get_balance.return_value.frozen = 10
+    client.wait_for_task.return_value.status = TaskStatus.SUCCESS
+    client.download_rendered_image.return_value = None
+    with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", {"TRIPO_API_KEY": "test-only"}), patch("tripo3d.TripoClient", return_value=client):
+        folder = Path(tmp)
+        structure.build_3d(folder / "final.png", folder)
+    client.image_to_model.assert_awaited_once()
 
 
 def test_joint_42_58_uses_one_model_and_checks_each_selected_rough():

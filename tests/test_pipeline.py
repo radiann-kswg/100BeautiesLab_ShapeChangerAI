@@ -564,7 +564,7 @@ def test_final_with_a_shape_issue_is_redrawn_once_and_the_better_one_is_kept():
     assert code == 0 and meta["status"] == "ok"
     assert meta["results"] == [{"file": "stage5_final/mode04_NumberTales-57_01_retry_01.png", "status": "ok"}]
     assert meta["stages"]["stage5"]["retries"] == [{
-        "from": "mode04_NumberTales-57_01.png", "reason": bad["shape_issues"],
+        "from": "mode04_NumberTales-57_01.png", "method": "redraw", "reason": bad["shape_issues"],
         "kept": "mode04_NumberTales-57_01_retry_01.png", "to": "mode04_NumberTales-57_01_retry_01.png"}]
     assert sorted(meta["stages"]["stage5"]["inspection"]) == ["mode04_NumberTales-57_01.png",
                                                               "mode04_NumberTales-57_01_retry_01.png"]
@@ -598,7 +598,7 @@ def test_final_with_a_shape_issue_is_redrawn_once_and_the_better_one_is_kept():
     # 形状以外の指摘（蛇足など）だけなら、やり直さない。合同の清書も 1 回までやり直す
     plan = shape_pipeline.describe_plan(shape_pipeline.build_plan(shape_pipeline.parse_args(["--badge", "57", "--mode", "4"])))
     joint = shape_pipeline.describe_plan(shape_pipeline.build_plan(shape_pipeline.parse_args(["--joint", "85:0,73:3"])))
-    assert plan["max_generated_images"] == 8 and joint["max_generated_images"] == 10
+    assert plan["max_generated_images"] == 9 and joint["max_generated_images"] == 11
 
 
 def test_requested_scene_objects_are_not_reported_as_additions():
@@ -752,7 +752,7 @@ def _joint_final_review(outcomes):
     vision = _fake_vision([_OK, _OK])
     vision.final = list(outcomes)
     with tempfile.TemporaryDirectory() as tmp:
-        result = shape_pipeline.run_pipeline(["--joint=85:0,73:3", "--rough-count=1", "--skip-canva", f"--out={tmp}"],
+        result = shape_pipeline.run_pipeline(["--joint=85:0,73:3", "--rough-count=1", "--skip-canva", "--no-tripo-check", f"--out={tmp}"],
                                              generate=_FakeGenerator(), vision=vision)
         meta = json.loads((Path(result["run_dir"]) / "run_meta.json").read_text(encoding="utf-8"))
         assert Path(result["finals"][0]).is_file()
@@ -1084,9 +1084,36 @@ def test_shape_and_side_findings_redraw_rough_and_final():
         assert "side_edit_check" not in rough
     assert len(painter.calls) == 4
     redraw, final, retry = painter.calls[1:]
-    assert side in redraw["prompt"] and side in final["prompt"]
+    assert side not in redraw["prompt"] and side in final["prompt"]
     assert "[清書のやり直し]" in retry["prompt"] and side in retry["prompt"]
     assert _SEVERE["shape_issues"][0] in retry["prompt"]
+
+
+def test_mixed_final_retries_edit_the_selected_image_and_reject_regressions():
+    side = "左右反転: 腕章を画面右から左へ"
+    mixed = {**_OK, "shape_issues": ["手足: 袖が突出"], "violations": [side]}
+    for redraw_ok, edit_ok in ((True, True), (True, False), (False, False), (False, True)):
+        base = _fake_vision([_OK])
+        base.final = [mixed, {**_OK, "violations": [side]} if redraw_ok else mixed,
+                      _OK if redraw_ok else {**_OK, "shape_issues": mixed["shape_issues"]}]
+        def inspect(text, images):
+            if "左右の部分修正の比較" in text:
+                return {"sides_correct": True, "rest_preserved": edit_ok}
+            return base(text, images)
+        painter = _FakeGenerator()
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, _ = _run(["--badge=57", "--mode=4", "--rough-count=1", "--skip-canva", "--out", tmp],
+                                generate=painter, vision=inspect)
+            assert code == 0, out
+            (run_dir,) = Path(tmp).iterdir()
+            stage = json.loads((run_dir / "run_meta.json").read_text("utf-8"))["stages"]["stage5"]
+        redraw, edit = stage["retries"]
+        assert [redraw["method"], edit["method"]] == ["redraw", "side_edit"]
+        assert redraw["kept"] == (redraw["to"] if redraw_ok else redraw["from"])
+        assert edit["from"] == redraw["kept"] == painter.calls[-1]["references"][0]["path"].name
+        assert edit["to"] != redraw["to"]
+        assert edit["side_edit_check"]["accepted"] == edit_ok
+        assert Path(stage["synth"][0]).name == (edit["to"] if edit_ok else edit["from"])
 
 
 def test_side_edit_final_uses_original_and_only_keeps_verified_local_edit():

@@ -668,6 +668,8 @@ def correct_roughs(
             # 左右反転・番号・蛇足は部分修正で直せる。gpt-6.2-sol は 1 枚に 10 件以上を具体的に挙げ、違反まで数えると
             # ラフが全部作り直しになった（2026-11-26 の 132502。#25）
             severe = len(analysis["shape_issues"]) >= SEVERE_THRESHOLD
+            if severe:
+                fix = [item for item in fix if item not in sides]
             notes = []
             if fix:
                 notes.append("直すこと:\n" + "\n".join(f"- {item}" for item in fix))
