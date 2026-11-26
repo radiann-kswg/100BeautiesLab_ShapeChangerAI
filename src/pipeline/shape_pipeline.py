@@ -833,6 +833,7 @@ def execute(
         best: list[tuple[Subject, str, list[Path], Callable[[list[dict[str, Any]]], str]]] = []
         designs: dict[str, dict[str, Any]] = {}
         rough_findings: dict[Path, list[str]] = {}
+        allow_mirror = not plan.joint and args.layout == "single"
         for index, subject in enumerate(plan.subjects, start=1):
             root = run_dir / f"char_{subject.character['slug']}_{index:02d}" if plan.joint else run_dir
             name = subject.character["name_ja"]
@@ -857,7 +858,7 @@ def execute(
                 rough.files, compose=compose, character=subject.character, spec=subject.spec, layout=args.layout,
                 amount=args.amount, design=design, references=rough_references,
                 stage_dir=root / "stage4_correct", aspect=LAYOUT_ASPECT[args.layout],
-                generator=generator, editor=editor, vision=vision,
+                generator=generator, editor=editor, vision=vision, allow_mirror=allow_mirror,
             )
             rough_findings.update(stage4["remaining"])
             notify("stage4", stage4["all"])
@@ -948,6 +949,7 @@ def execute(
             stage_dir=run_dir / "stage5_final", stem=stem, aspect=plan.aspect, count=args.count,
             generator=generator, skip_canva=args.skip_canva, title=title,
             editor=editor, vision=vision, fallback_to_rough=not plan.joint, review=joint_review if plan.joint else review,
+            allow_mirror=allow_mirror,
         )
     except ReferenceCancelled as err:
         return finish("cancelled", [], [str(err)], {})

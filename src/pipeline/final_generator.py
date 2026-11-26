@@ -83,6 +83,7 @@ def generate_finals(
     review: Review | None = None,
     editor: Generator | None = None,
     vision: Vision | None = None,
+    allow_mirror: bool = False,
 ) -> dict[str, Any]:
     """``{"synth", "canva", "all", "notes", "retries"}`` を返す。``all`` が最終的な完成画像。
 
@@ -156,7 +157,8 @@ def generate_finals(
             if side_edit:
                 eligible = (improved and original_review.complete and vision is not None
                             and not any(category == "左右反転" for _, category in candidate_review.counts))
-                comparison = laterality.check_edit(image, redo, issues, vision) if eligible else {"accepted": False}
+                comparison = (laterality.check_edit(image, redo, issues, vision, allow_mirror=allow_mirror)
+                              if eligible else {"accepted": False})
                 entry["side_edit_check"] = comparison
                 improved = comparison["accepted"]
             if improved:

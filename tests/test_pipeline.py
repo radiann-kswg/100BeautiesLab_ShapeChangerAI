@@ -1098,7 +1098,7 @@ def test_mixed_final_retries_edit_the_selected_image_and_reject_regressions():
                       _OK if redraw_ok else {**_OK, "shape_issues": mixed["shape_issues"]}]
         def inspect(text, images):
             if "左右の部分修正の比較" in text:
-                return {"sides_correct": True, "rest_preserved": edit_ok}
+                return {"sides_correct": True, "rest_preserved": edit_ok, "text_preserved": True, "whole_mirrored": False}
             return base(text, images)
         painter = _FakeGenerator()
         with tempfile.TemporaryDirectory() as tmp:
@@ -1126,7 +1126,7 @@ def test_side_edit_final_uses_original_and_only_keeps_verified_local_edit():
         def inspect(text, images):
             if "左右の部分修正の比較" in text:
                 assert images[0][1].name.endswith("_01.png") and "_retry_" in images[1][1].name
-                return {"sides_correct": True, "rest_preserved": localized}
+                return {"sides_correct": True, "rest_preserved": localized, "text_preserved": True, "whole_mirrored": False}
             return base(text, images)
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -1140,6 +1140,33 @@ def test_side_edit_final_uses_original_and_only_keeps_verified_local_edit():
         edit = painter.calls[-1]
         assert edit["references"][0]["path"].name == retry["from"]
         assert "画面の左" in edit["prompt"] and "腕章" in edit["prompt"]
+
+
+def test_mirrored_side_edits_require_a_single_figure_and_legible_text():
+    flagged = {**_OK, "violations": ["左右反転: 腕章が本人の左"]}
+    for joint, readable, accepted in ((False, True, True), (True, True, False),
+                                      (False, False, False), (False, None, False)):
+        args = ["--joint=57:4,42:0"] if joint else ["--badge=57", "--mode=4"]
+        base = _fake_vision([flagged, _OK] if joint else [flagged])
+        base.final = [flagged, _OK, _OK, _OK] if joint else [flagged, _OK]
+        def inspect(prompt, images):
+            if "左右の部分修正の比較" in prompt:
+                assert ("単体では" in prompt) == (not joint)
+                return {"sides_correct": True, "whole_mirrored": True, "text_preserved": readable, "rest_preserved": True}
+            return base(prompt, images)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, _ = _run([*args, "--rough-count=1", "--skip-canva", "--out", tmp],
+                                generate=_FakeGenerator(), vision=inspect)
+            assert code == 0, out
+            (run_dir,) = Path(tmp).iterdir()
+            stages = json.loads((run_dir / "run_meta.json").read_text("utf-8"))["stages"]
+            rough = json.loads((run_dir / stages["stage4"][0]["log"]).read_text("utf-8"))[0]
+        assert rough["side_edit_check"]["accepted"] is accepted
+        assert rough["action"] == ("corrected" if accepted else "kept_after_rejected_edit")
+        (retry,) = stages["stage5"]["retries"]
+        assert retry["side_edit_check"]["accepted"] is accepted
+        assert retry["kept"] == (retry["to"] if accepted else retry["from"])
 
 
 def test_side_edit_rough_keeps_original_on_inconclusive_comparison():

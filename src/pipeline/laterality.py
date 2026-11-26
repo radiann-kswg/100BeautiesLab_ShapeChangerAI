@@ -19,16 +19,26 @@ EDIT = (
 )
 
 
-def check_edit(original: Path, candidate: Path, issues: list[str], vision: Vision) -> dict:
+def check_edit(original: Path, candidate: Path, issues: list[str], vision: Vision, *, allow_mirror: bool) -> dict:
+    composition = (
+        "単体では、全体の鏡写しに伴う構図・尾の並び・顔の向きの反転は rest_preserved の減点にしない。"
+        if allow_mirror else
+        "合同や複数の姿では、構図・人物・各姿の並びと向きも rest_preserved で確認する。"
+    )
     prompt = ("左右の部分修正の比較。画像1は元の絵、画像2は候補。指摘は " + " / ".join(issues)
-              + "。指摘部位が正しい側へ移ったか、対象外の構図・尾・人物などが全体反転せず保たれ、"
-              "元の番号が正しい向きで読め、新たな破綻がないかを比較する。確認できた項目だけ true。"
-              ' JSON {"sides_correct": true/false, "rest_preserved": true/false} を返す。')
+              + "。sides_correct は指摘部位がすべて本人の正しい側にあるか。"
+              "whole_mirrored は画像全体が鏡写しになったか。判別できない場合は null。"
+              "text_preserved は元の番号・文字が同じ内容で正しい向きに読め、鏡文字がないか。"
+              "両画像とも文字がない場合は true。rest_preserved は顔立ち・衣装など指摘部位以外の特徴が保たれたか。"
+              + composition + " 各項目を独立して判定し、不明は null。"
+              ' JSON で sides_correct, whole_mirrored, text_preserved, rest_preserved を返す。')
     try:
         result = vision(prompt, [("元の絵", original), ("修正候補", candidate)])
     except ProviderError as err:
         return {"accepted": False, "error": str(err)}
     if not isinstance(result, dict):
         return {"accepted": False, "error": "画像比較の回答を読み取れません。"}
-    return {"accepted": result.get("sides_correct") is True and result.get("rest_preserved") is True,
-            "sides_correct": result.get("sides_correct"), "rest_preserved": result.get("rest_preserved")}
+    checks = {key: result.get(key) for key in ("sides_correct", "whole_mirrored", "text_preserved", "rest_preserved")}
+    accepted = (checks["sides_correct"] is True and checks["text_preserved"] is True
+                and checks["rest_preserved"] is True and (allow_mirror or checks["whole_mirrored"] is False))
+    return {"accepted": accepted, **checks}
