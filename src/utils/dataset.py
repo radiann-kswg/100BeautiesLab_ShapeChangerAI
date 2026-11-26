@@ -661,8 +661,23 @@ def group_illustrations() -> frozenset[str]:
     return _group_illustrations(str(target), target.stat().st_mtime)
 
 
+def _hint_reference_images(record: dict[str, Any], key: str) -> list[str]:
+    """上流の AIHints が置いた参照画像（``forms.<状態>`` か ``common`` の ``reference_images``）を、ローカルの相対パスで返す。
+
+    公開 URL の ``/data/`` 以降を CreationsDB の ``data/`` に読み替える。レコードの画像一覧（権利の判定を
+    通ったもの）に無いものは使わない。巳刻カミツの獣化は、この画像にしか描かれていない。
+    """
+    hints = record.get("ai_hints") or {}
+    hint = hints.get("common") if key == "common" else (hints.get("forms") or {}).get(key) if key else None
+    urls = (hint or {}).get("reference_images") or {} if isinstance(hint, dict) else {}
+    owned = {*_image_paths(record.get("images")), *_image_paths(record.get("preferred_reference_images"))}
+    rels = ["data/" + url.split("/data/", 1)[1] if "://" in url and "/data/" in url else url
+            for url in urls.values() if isinstance(url, str)]
+    return [rel for rel in rels if rel in owned]
+
+
 def collect_reference_images(
-    record: dict[str, Any], form: str | None, max_images: int = 4
+    record: dict[str, Any], form: str | None, max_images: int = 4, state: str = ""
 ) -> list[dict[str, Any]]:
     """対象キャラクター本人の公式画像を ``[{"path", "rel", "role"}]`` で返す。
 
@@ -698,6 +713,12 @@ def collect_reference_images(
     else:  # コアフォルダ形態は尾の見え方が部位図と異なる
         candidates += (record.get("images") or {}).get("tails_unit") or []
     candidates.append(common.get("catalog"))
+    state_rels = _hint_reference_images(record, state) if state else []
+    candidates = state_rels + candidates    # 選んだ状態の姿を描いた画像を先に渡す
+    if not state and not form:
+        # 代表画像（preferred_reference_images）が無い作品の予備。既定の状態と共通の枠に上流が置いた画像を使う。
+        # 形態のある NumberTales は使わない（共通の枠は人型の設定画で、コアフォルダの参照から外したもの）。
+        candidates += [rel for key in (*_DEFAULT_STATES, "common") for rel in _hint_reference_images(record, key)]
 
     data_root = (creations_db_root() / "data").resolve()
     shared = group_illustrations()
@@ -717,7 +738,9 @@ def collect_reference_images(
                           f"公式イラスト（ほかのキャラクターも一緒に写る。{display_name(record)} だけを見る）"})
             continue
         role = _reference_role(rel)
-        if form == "corefolder":
+        if rel in state_rels:
+            role = f"公式イラスト（状態 {state} の姿）"
+        elif form == "corefolder":
             role = concept_role if role == "公式設定画" and concept_role else (
                 "公式イラスト（コアフォルダの姿。変形前の姿）" if role == _DEFAULT_REFERENCE_ROLE else role)
         refs.append({"path": path, "rel": rel, "role": role, "official": True})
