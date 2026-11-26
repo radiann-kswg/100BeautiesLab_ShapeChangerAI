@@ -19,7 +19,7 @@ GCS の接頭辞の下は、用途で分ける:
   - ``<接頭辞>/…``                 Stage3/4 の中間画像（従来どおり）
   - ``<接頭辞>/uploads/<日付>/…``  依頼者の入力画像。``create_upload_slot()`` の署名付き URL で受け取り、
                                    ``read_object()`` で読む（バケットのライフサイクルで 7 日後に消す）
-  - ``<接頭辞>/runs/<run_id>/…``   改稿の起点を残すための ``run_meta.json`` と完成画像。
+  - ``<接頭辞>/runs/<run_id>/…``   改稿の起点を残すための ``run_meta.json`` と完成画像、検査ログなどの文字の記録。
                                    ``store_run()`` で置き、``restore_run()`` で ``outputs/`` へ戻す
 
 いずれのシンクも「使う時だけ」依存ライブラリを遅延 import する。
@@ -505,8 +505,18 @@ def _run_prefix(run_id: str) -> str:
     return f"{_gcs_prefix()}/runs/{Path(run_id).name}/"
 
 
+#: GCS に残す文字の記録（prompt.txt・notes.md・観察・検査ログなど）。インスタンスが入れ替わると手元から消え、
+#: 揺れの調査も ``shapechange_get_run_logs`` もできなくなっていた（Issue #25 の追加 D）
+_LOG_SUFFIXES = (".txt", ".json", ".md")
+
+
+def _run_logs(root: Path) -> list[str]:
+    return sorted(path.relative_to(root).as_posix() for path in root.rglob("*")
+                  if path.is_file() and path.suffix.lower() in _LOG_SUFFIXES and path.name != "run_meta.json")
+
+
 def store_run(run_dir: str) -> dict[str, Any]:
-    """実行の ``run_meta.json`` と完成画像を GCS に置く（サーバーが止まったあとも改稿の起点にできるように）。
+    """実行の完成画像・文字の記録・``run_meta.json`` を GCS に置く（サーバーが止まったあとも改稿の起点にし、記録を読めるように）。
 
     Returns ``{"stored": [object_key, ...], "note": 置けなかった理由}``。GCS を使わない設定では何もしない。
     """
@@ -519,7 +529,8 @@ def store_run(run_dir: str) -> dict[str, Any]:
     try:
         bucket = _bucket()
         results = json.loads(meta_file.read_text(encoding="utf-8")).get("results") or []
-        for rel in [*(item["file"] for item in results), "run_meta.json"]:      # 記録は、画像がそろってから置く
+        # run_meta.json は最後に置く（途中で止まった保存を「実行あり」と見せない）
+        for rel in [*(item["file"] for item in results), *_run_logs(root), "run_meta.json"]:
             if (root / rel).is_file():
                 key = _run_prefix(root.name) + PurePosixPath(rel).as_posix()
                 bucket.blob(key).upload_from_filename(str(root / rel))
@@ -551,9 +562,31 @@ def restore_run(run_id: str, output_base: Path) -> bool:
         target = run_dir.joinpath(*rel.parts)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
+    _restore_logs(name, run_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "run_meta.json").write_bytes(raw)     # 最後に置く（途中で止まった復元を「実行あり」と見せない）
     return True
+
+
+def _restore_logs(name: str, run_dir: Path) -> None:
+    """GCS に残した文字の記録を戻す。記録は補助なので、戻せなくても完成画像の復元は止めない。"""
+    prefix = _run_prefix(name)
+    try:
+        keys = [blob.name for blob in _bucket().list_blobs(prefix=prefix)]
+    except Exception:  # noqa: BLE001
+        return
+    for key in keys:
+        rel = PurePosixPath(key[len(prefix):])
+        if (rel.suffix.lower() not in _LOG_SUFFIXES or rel.name == "run_meta.json" or not rel.parts
+                or rel.is_absolute() or ".." in rel.parts):
+            continue
+        try:
+            data = read_object(key, _RUN_FILE_MAX_BYTES)
+        except ValueError:
+            continue
+        target = run_dir.joinpath(*rel.parts)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
 
 
 def list_stored_runs(limit: int = 20) -> list[dict[str, Any]]:
