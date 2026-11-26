@@ -58,7 +58,7 @@ from .correction_generator import (
     correct_roughs, final_issues, inspect_final, inspect_joint_member, inspect_joint_mixing, retry_issues,
 )
 from .design_reference import Confirm, ReferenceCancelled, Vision, observation_block, observe_design
-from .final_generator import JOINT_HEADER, SINGLE_HEADER, IncompleteReview, generate_finals, rough_reference
+from .final_generator import JOINT_HEADER, SINGLE_HEADER, FinalReview, generate_finals, rough_reference
 from .input_images import for_stage
 from .prompt_builder import ITERATE_ROLE, LAYOUT_ASPECT, LAYOUTS, build_joint_prompt, build_prompt
 
@@ -288,6 +288,9 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--quick", action="store_true",
                      help="検査なしで 1 回だけ生成する（Stage 1 のプロンプトをそのまま使う。加筆の起点があれば、その編集 1 回）")
     run.add_argument("--skip-canva", action="store_true", help="Stage 5 の Canva 仕上げを省く")
+    run.add_argument("--tripo-check", action="store_true",
+                     help="完成画像を Tripo で 3D にし、収納・非表示の手足が形の外へ出ていないかを記録する"
+                          "（1 体のみ。1 枚 20 クレジット前後・2 分ほど。やり直しには使わない）")
     run.add_argument("--revisions", default="", help="再生成で変えた点（; 区切り）")
     run.add_argument("--retry-of", default="", help="再生成元の実行フォルダー（記録用）")
     run.add_argument("--overrides", default="", help=argparse.SUPPRESS)   # 改稿で上書きした指定（記録用。コネクタが渡す）
@@ -818,6 +821,7 @@ def execute(
         # (対象, 観察ブロック, Stage 4 を通った画像, 参照の並びからプロンプトを組む関数)
         best: list[tuple[Subject, str, list[Path], Callable[[list[dict[str, Any]]], str]]] = []
         designs: dict[str, dict[str, Any]] = {}
+        rough_findings: dict[Path, list[str]] = {}
         for index, subject in enumerate(plan.subjects, start=1):
             root = run_dir / f"char_{subject.character['slug']}_{index:02d}" if plan.joint else run_dir
             name = subject.character["name_ja"]
@@ -844,6 +848,7 @@ def execute(
                 stage_dir=root / "stage4_correct", aspect=LAYOUT_ASPECT[args.layout],
                 generator=generator, editor=editor, vision=vision,
             )
+            rough_findings.update(stage4["remaining"])
             notify("stage4", stage4["all"])
             best.append((subject, block, stage4["all"], compose))
             stages["stage2"].append({"character": name, "fallback": design["fallback"],
@@ -870,17 +875,23 @@ def execute(
             final_prompt = best[0][3](roughs + references)
             title = (f"ShapeChange {first.character['name_ja']} "
                      + (f"Object {first.spec['name_ja']}" if is_object(first.spec) else f"Mode {first.spec['mode']:02d}"))
+        corrections = [f"- 参照{i}: {issue}" for i, ref in enumerate(roughs, 1)
+                       for issue in rough_findings.get(ref["path"], [])]
+        if corrections:
+            final_prompt += "\n\n[参照ラフに残った指摘 — 清書で直す部位]\n" + "\n".join(corrections)
         (run_dir / "prompt.txt").write_text(final_prompt, encoding="utf-8")
 
         # 清書で入った破綻は、ラフの検査（Stage 4）では見つけられない。1 体の清書は、ラフと同じ観点で検査して記録する。
         # 形状の指摘（「絵の描かれた板」など）が出た清書は、generate_finals が 1 回だけやり直す
         inspected: dict[str, dict[str, Any]] = {}
 
-        def joint_review(image: Path) -> list[str] | IncompleteReview:
+        mixing: dict[str, dict[str, Any]] = {}
+
+        def joint_review(image: Path) -> FinalReview:
             """合同の清書を 1 体ずつ検査する。ラフで通った特徴が清書で崩れたら、1 回だけやり直させる。"""
             names = [subject.character["name_ja"] for subject in plan.subjects]
             members: dict[str, dict[str, Any]] = {}
-            retry: list[str] = []
+            report = FinalReview()
             labels = [f"{name}（{index}体目）" if names.count(name) > 1 else name
                       for index, name in enumerate(names, start=1)]
             for index, (name, subject) in enumerate(zip(labels, plan.subjects)):
@@ -889,25 +900,36 @@ def execute(
                                              others=names[:index] + names[index + 1:], vision=vision)
                 members[name] = found
                 if found["skipped"]:
+                    report.complete = False
                     print(f"[WARN] Stage 5: {image.name} の {name} を検査できませんでした: {found.get('error', '')}")
                     continue
                 if final_issues(found):
                     print(f"[WARN] Stage 5: {image.name} の {name} に指摘がありました: {' / '.join(final_issues(found))}")
-                retry += [f"{name}: {issue}" for issue in retry_issues(found)]
+                _record_final_issues(report, found, name)
             inspected[image.name] = members
-            return IncompleteReview(retry) if any(member["skipped"] for member in members.values()) else retry
+            mix = inspect_joint_mixing(image, [s.character for s in plan.subjects], vision,
+                                       [images[0] for _, _, images, _ in best])
+            mixing[image.name] = mix
+            if mix["skipped"]:
+                report.complete = False
+            for issue in mix["mixed"]:
+                report.add("", "配色" if issue.startswith("配色") else "取り違え", issue)
+            return report
 
-        def review(image: Path) -> list[str] | None:
+        def review(image: Path) -> FinalReview:
             found = inspect_final(image, character=first.character, spec=first.spec, layout=args.layout,
                                   amount=args.amount, design=design, references=rough_references, vision=vision)
             inspected[image.name] = found
             if found["skipped"]:
                 print(f"[WARN] Stage 5: {image.name} を検査できませんでした: {found.get('error', '')}")
-                return None
+                return FinalReview(complete=False)
             if final_issues(found):
                 print(f"[WARN] Stage 5: {image.name} の検査で指摘がありました: {' / '.join(final_issues(found))}")
             # 数えられなかった絵は、数えられなかった分だけ指摘が少なく見える。判定できないものとして扱う
-            return None if found["unverified"] else retry_issues(found)
+            report = FinalReview(complete=not found["unverified"])
+            if report.complete:
+                _record_final_issues(report, found)
+            return report
 
         print(f"[INFO] Stage 5: 完成画像を {args.count} 枚清書します。")
         stage5 = generate_finals(
@@ -929,14 +951,13 @@ def execute(
     stages["stage5"] = {"synth": _relative(stage5["synth"], run_dir),
                         "canva": _relative(stage5["canva"], run_dir), "notes": stage5["notes"]}
     if plan.joint:      # 1 体ずつの検査（Stage 4）では見つけられない、キャラクターどうしの取り違えを見る
-        characters = [subject.character for subject in plan.subjects]
-        basis = [images[0] for _, _, images, _ in best]          # 配色の基準（各キャラクターの検査を通ったラフ）
-        mixing = {image.name: inspect_joint_mixing(image, characters, vision, basis) for image in stage5["synth"]}
-        for name, inspection in mixing.items():
+        selected_mixing = {path.name: mixing[path.name] for path in stage5["synth"]}
+        for name, inspection in selected_mixing.items():
             if inspection["mixed"]:
                 print(f"[WARN] Stage 5: {name} で識別記号の取り違えが見つかりました: "
                       f"{' / '.join(inspection['mixed'])}")
-        stages["stage5"]["mixing"] = summary["mixing"] = mixing
+        stages["stage5"]["mixing"] = mixing
+        summary["mixing"] = selected_mixing
         issues = {}
         for path in stage5["synth"]:
             mix = mixing[path.name]
@@ -962,10 +983,33 @@ def execute(
     stages["stage5"]["inspection"] = summary["final_inspection"] = inspected
     if stage5["retries"]:
         stages["stage5"]["retries"] = summary["final_retries"] = stage5["retries"]
+    if args.tripo_check:
+        stages["stage5"]["structure"] = summary["structure_check"] = _structure_check(
+            plan, stage5["synth"], run_dir / "stage5_final" / "structure", vision)
     # 指摘が残った完成画像は、完成画像として返しつつ ok と分ける（一覧だけで気付けるように）
     return finish("partial" if errors else "ok_with_issues" if issues else "ok", finals, errors,
                   {"model": model, "api_mode": api_mode, "stages": stages, "issues": issues,
                    "design_observations": {subject.key: block for subject, block, _, _ in best if block}})
+
+
+def _structure_check(plan: Plan, finals: list[Path], out_dir: Path, vision: Vision) -> dict[str, Any]:
+    """``--tripo-check``: 完成画像を Tripo で 3D にし、手足が形の外へ出ていないかを記録する（#25）。
+
+    記録だけで、やり直しや ok / ok_with_issues の判定には使わない。合同の絵は 1 枚に複数の形が入るので対象外。
+    """
+    if plan.joint:
+        print("[INFO] Tripo の構造確認は 1 体の実行だけで行います。合同の絵では省きました。")
+        return {}
+    from ..tripo import structure
+    results: dict[str, Any] = {}
+    for path in finals:
+        print(f"[INFO] Tripo: {path.name} を 3D にして、手足が形の外へ出ていないかを確かめます。")
+        found = results[path.name] = structure.check(path, spec=plan.subjects[0].spec, out_dir=out_dir, vision=vision)
+        if found["skipped"]:
+            print(f"[WARN] Tripo: {path.name} を確かめられませんでした: {found['error']}")
+        elif found["outside"] or found["unclear"]:
+            print(f"[WARN] Tripo: {path.name} — " + (" / ".join(found["outside"]) or "3D が崩れて判断できませんでした"))
+    return results
 
 
 def _overrides(args: argparse.Namespace) -> dict[str, Any]:
@@ -987,6 +1031,8 @@ def _plan_warnings(plan: Plan) -> list[str]:
             warnings.append(f"{subject.character['name_ja']} は参照画像なしで生成します。")
     if plan.joint and any(image["kind"] == "markup" for image in plan.images):
         warnings.append("合同生成では、入力画像を清書（Stage 5）でだけ使います。赤入れが反映されたかの検査は行いません。")
+    if plan.args.tripo_check and (plan.joint or plan.args.quick):
+        warnings.append("--tripo-check は 1 体の 5 段階の実行だけで行います。この実行では省きます。")
     return warnings
 
 
@@ -1075,6 +1121,25 @@ def preview(argv: list[str], *, ask: Callable[..., dict[str, Any]] | None = None
     if interpretation:
         summary["interpretation"] = interpretation
     return summary
+
+
+def _record_final_issues(report: FinalReview, found: dict[str, Any], name: str = "") -> None:
+    reasons = retry_issues(found)
+    for issue in reasons:
+        if issue in found["shape_issues"]:
+            category = "手足" if issue.lstrip().startswith(("手足:", "手足：")) else "形状"
+        elif issue.lstrip().startswith(("番号", "重複")):
+            duplicate = "重複" in issue or re.search(r"「[^」]+」が\s*\d+\s*(?:か所|箇所)", issue)
+            category = "番号の重複" if duplicate else "番号"
+        elif issue.lstrip().startswith("配色"):
+            category = "配色"
+        else:
+            category = "その他"
+        report.add(name, category, issue)
+    # 旧式の検査回答では袖の色違いなどが部位名付きの missing に入る。
+    # やり直し時に具体的な修正点として渡す。尾の本数は final_issues に含まない。
+    report.details.extend(f"{name}: {issue}" if name else issue for issue in final_issues(found)
+                          if issue not in reasons)
 
 
 def run_pipeline(argv: list[str], *, ask: Callable[..., dict[str, Any]] | None = None,

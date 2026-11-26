@@ -75,7 +75,7 @@ python -m src.mcp_server                                             # コネク
 
 ## Git ブランチ運用
 
-GeneratorsAI と同じ分け方にする。開発も公開も、このリポジトリ `100BeautiesLab_ShapeChangerAI` で行う。2026-11-19 に、非公開だった `100BeautiesLab_ShapeChangerAI-Develop` から開発を移した（経緯は [docs/publish.md](docs/publish.md)）。
+GeneratorsAI と同じ分け方にする。開発はこのリポジトリ `100BeautiesLab_ShapeChangerAI` で行う。2026-11-19 に `100BeautiesLab_ShapeChangerAI-Develop` から開発を移し、2026-11-26 にこのリポジトリを非公開へ切り替えた（経緯は [docs/publish.md](docs/publish.md)）。
 
 | ブランチ | 役割 |
 | --- | --- |
@@ -85,7 +85,7 @@ GeneratorsAI と同じ分け方にする。開発も公開も、このリポジ�
 - `develop` から `main` への反映は Pull Request で行う。`main` へ直接マージ・push しない。
 - 長くかかる作業は `develop` から `feature/…` や `fix/…` の作業ブランチを切り、終わったら `develop` へ戻す。
 - エージェントは `develop` か作業ブランチにコミットする。push と Pull Request の作成は、ユーザーが依頼したときに行う。
-- `develop` も作業ブランチも、push した時点で公開される。Cloud Run の URL や秘密の値など、公開の場に書かない値はコミットに入れない（[docs/publish.md](docs/publish.md)）。
+- 非公開でも、Cloud Run の URL や秘密の値はコミットに入れない（2026-11-19〜26 は公開していて、再公開もありうる。[docs/publish.md](docs/publish.md)）。
 
 ## サブモジュール運用
 

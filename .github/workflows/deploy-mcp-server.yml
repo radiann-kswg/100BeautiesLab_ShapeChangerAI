@@ -117,4 +117,7 @@ jobs:
           DEPLOY_GCP_PROJECT: ${{ secrets.GCP_PROJECT_ID }}
           DEPLOY_ISSUER_URL: ${{ secrets.MCP_ISSUER_URL }}
           DEPLOY_GCS_BUCKET: ${{ secrets.GCS_BUCKET }}
+          # Secret Manager の TRIPO_API_KEY は GeneratorsAI の配置が GitHub のシークレットから同期し、
+          # Cloud Run の実行サービスアカウント（両サービス共通）に読み取りが付いている（GeneratorsAI PR #49）
+          DEPLOY_TRIPO_SECRET: "1"
         run: python deploy/deploy_cloud_run.py --image "${{ env.IMAGE }}:${{ github.sha }}"

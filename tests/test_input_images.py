@@ -385,8 +385,11 @@ def test_iteration_survives_a_restart_by_restoring_the_run_from_gcs():
         (run_dir,) = Path(tmp).iterdir()
         stored = output_sink.store_run(str(run_dir))
         prefix = f"shapechange/runs/{run_dir.name}/"
-        assert stored == {"stored": [prefix + "stage5_final/mode04_NumberTales-57_01.png", prefix + "run_meta.json"],
-                          "note": ""}
+        # 完成画像 → 文字の記録（プロンプト・観察・検査ログ）→ run_meta.json の順に置く（#25 の追加 D）
+        assert stored["note"] == "" and stored["stored"][0] == prefix + "stage5_final/mode04_NumberTales-57_01.png"
+        assert stored["stored"][-1] == prefix + "run_meta.json"
+        assert {prefix + rel for rel in ("prompt.txt", "notes.md", "stage2_reference/observation.json",
+                                         "stage4_correct/analysis_log.json")} <= set(stored["stored"])
 
         # サーバーが止まって outputs/ が空になったあと
         with patch.object(tools, "default_output_base", lambda: Path(fresh)):
@@ -403,6 +406,10 @@ def test_iteration_survives_a_restart_by_restoring_the_run_from_gcs():
                 assert tools.list_runs()[0]["location"] == "local"
             restored = Path(fresh) / run_dir.name
             assert (restored / "run_meta.json").is_file()
+            # 文字の記録も戻るので、インスタンスが入れ替わったあとも検査ログを読める
+            assert (restored / "stage4_correct" / "analysis_log.json").read_bytes() == bucket.store[
+                prefix + "stage4_correct/analysis_log.json"]
+            assert tools.run_logs(run_dir.name)["prompt"] is not None
             assert (restored / "stage5_final" / "mode04_NumberTales-57_01.png").read_bytes() == bucket.store[
                 prefix + "stage5_final/mode04_NumberTales-57_01.png"]
             assert argv[-4:] == [f"--iterate-from={run_dir.name}", "--revisions=顔を大きく", "--quick", "--count=1"]

@@ -4,15 +4,18 @@
 # 何度実行しても壊れない（clone 済みなら取得し直し、venv 済みなら再利用、.env は毎回作り直す）。
 # 手順の全体は docs/deploy-vm.md。
 #
-# - コードは公開リポジトリ（100BeautiesLab_ShapeChangerAI）から HTTPS で取得する。鍵は要らない。
+# - コードは非公開リポジトリ（100BeautiesLab_ShapeChangerAI。2026-11-26 から private）から、
+#   VM の読み取り専用デプロイキー（~/.ssh/shapechanger_deploy）で SSH 取得する。未登録なら公開鍵を表示して止まる。
 # - サブモジュールは _creations-ai（キャラクターデータ）と VRCShader_ShapeChange（公開用のシェーダー
-#   パッケージ）を取得する。どちらも公開リポジトリで、モデルや検証用のデータは入っていない。
+#   パッケージ）を HTTPS で取得する。どちらも公開リポジトリで、モデルや検証用のデータは入っていない。
 # - .env の秘密の値は Secret Manager から読む（VM のサービスアカウントで取得。PC を経由しない）。
 set -euo pipefail
 
 APP_DIR=/opt/shapechanger
 BRANCH="${SHAPECHANGE_BRANCH:-main}"
-REPO=https://github.com/radiann-kswg/100BeautiesLab_ShapeChangerAI.git
+REPO=git@github.com:radiann-kswg/100BeautiesLab_ShapeChangerAI.git
+KEY="$HOME/.ssh/shapechanger_deploy"
+SSH="ssh -i $KEY -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
 # Secret Manager から読む値。Canva は GeneratorsAI の連携を流用しないので入れない
 SECRETS="GEMINI_API_KEY OPENAI_API_KEY DRIVE_FOLDER_ID DRIVE_CLIENT_ID DRIVE_CLIENT_SECRET DRIVE_REFRESH_TOKEN"
 # 作り直しても既存の .env から引き継ぐ行（秘密でない設定）
@@ -25,14 +28,18 @@ sudo apt-get update -qq
 sudo apt-get install -y -qq git python3 python3-venv python3-pip >/dev/null
 
 echo "[2/5] clone or fetch -> $APP_DIR（ブランチ: $BRANCH、所有者: $USER）"
+[ -f "$KEY" ] || { mkdir -p -m 700 "$HOME/.ssh"; ssh-keygen -q -t ed25519 -N "" -C "generators-ai VM (read-only)" -f "$KEY"; }
+GIT_SSH_COMMAND="$SSH" git ls-remote -q "$REPO" HEAD >/dev/null 2>&1 || die "デプロイキーがリポジトリに登録されていません。
+  次の公開鍵を、PC から読み取り専用で登録してから再実行する（docs/deploy-vm.md「デプロイキー」）:
+  $(cat "$KEY.pub")"
 sudo mkdir -p "$APP_DIR"
 sudo chown "$USER:$USER" "$APP_DIR"
 if [ ! -d "$APP_DIR/.git" ]; then
-  git clone -q --branch "$BRANCH" "$REPO" "$APP_DIR"
+  git clone -q -c core.sshCommand="$SSH" --branch "$BRANCH" "$REPO" "$APP_DIR"
 else
-  # 開発用の非公開リポジトリをデプロイキーで clone していた頃の VM も、ここで公開側へ切り替わる。
-  # 公開側は履歴が別系統なので、pull ではなく取得した内容へ合わせる（追跡ファイルの手元の変更は捨てる）
-  git -C "$APP_DIR" config --unset core.sshCommand || true
+  # HTTPS で clone した VM も、ここで SSH とデプロイキーへ切り替わる。
+  # pull ではなく取得した内容へ合わせる（追跡ファイルの手元の変更は捨てる）
+  git -C "$APP_DIR" config core.sshCommand "$SSH"
   git -C "$APP_DIR" remote set-url origin "$REPO"
   git -C "$APP_DIR" fetch -q --prune origin
   git -C "$APP_DIR" checkout -q -f -B "$BRANCH" "origin/$BRANCH"
@@ -56,6 +63,10 @@ for name in $SECRETS; do
     || die "Secret Manager から $name を読めません（VM のサービスアカウントの権限とスコープを確認）。"
   printf '%s=%s\n' "$name" "$value" >> "$tmp"
 done
+# 任意: Tripo の構造確認（--tripo-check）。無ければ入れない
+if value=$(gcloud secrets versions access latest --secret=TRIPO_API_KEY 2>/dev/null); then
+  printf '%s=%s\n' TRIPO_API_KEY "$value" >> "$tmp"
+fi
 printf '%s\n' "OUTPUT_SINK=drive" "MCP_TRANSPORT=stdio" >> "$tmp"
 [ -z "$kept" ] || printf '%s\n' "$kept" >> "$tmp"
 install -m 600 "$tmp" "$APP_DIR/.env"

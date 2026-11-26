@@ -161,10 +161,13 @@ def test_iterating_quick_run_removes_quick_flag():
         run_dir = Path(tmp) / "quick-run"
         run_dir.mkdir()
         (run_dir / "run_meta.json").write_text(
-            json.dumps({"argv": ["--badge=57", "--mode=4", "--quick"]}), encoding="utf-8"
+            json.dumps({"argv": ["--badge=57", "--mode=4", "--quick", "--tripo-check"]}), encoding="utf-8"
         )
         argv = tools.iterate_argv("quick-run", ["顔を大きく"], {})
+        again = tools.iterate_argv("quick-run", ["顔を大きく"], {"tripo_check": True})
     assert "--quick" not in argv
+    assert "--tripo-check" not in argv      # 課金を伴う確認は、前回の指定を引き継がない
+    assert again.count("--tripo-check") == 1
     assert argv[:2] == ["--badge=57", "--mode=4"]
 
 

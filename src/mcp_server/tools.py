@@ -166,7 +166,8 @@ def iterate_argv(run_id: str, revisions: list[str], overrides: dict[str, Any],
     previous = json.loads(meta_file.read_text(encoding="utf-8")).get("argv") or []
     if not previous:
         raise ValueError(f"実行 {run_id} には元の指定が記録されていないため、改稿の起点にできません。")
-    previous = _without(previous, flags=("--quick", "--dry-run"),
+    # --tripo-check は課金を伴うので、前回の指定を黙って引き継がない（毎回 tripo_check で選ぶ）
+    previous = _without(previous, flags=("--quick", "--dry-run", "--tripo-check"),
                         options=("--images", "--iterate-from", "--revisions", "--retry-of", "--overrides"))
     previous, record = apply_changes(previous, changes or {}, subject_changes)
     return previous + build_argv({"iterate_from": name, "revisions": revisions, **overrides,

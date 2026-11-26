@@ -281,16 +281,18 @@ def _inspection_prompt(character: dict[str, Any], spec: dict[str, Any], layout: 
         observation_block(design),
         "[検査のしかた]\n"
         "- shape_issues: 輪郭が指定の形状でない、縦横比や厚みが大きく違う、顔の位置が違う、"
-        "腕・脚・耳・尾の扱いが指定と違う場合に入れる。"
+        "腕・脚・耳・尾の扱いが指定と違う場合に入れる。手・袖・脚・靴の収納や突出の違反には「手足: 」を付ける。"
         + ("薄い面の中に、小さく描いた全身像・余白・背景・枠があり、体が面になった姿ではなく"
            "「全身の絵が描かれた板」に見える場合は、「絵の描かれた板: 〜」として入れる。" if is_sheet(spec) else "")
         + "\n"
         "- violations: 設定に無い装飾や部位の描き足しは「蛇足: 〜」、左右で異なる要素が公式画像と"
         "逆なら「左右反転: 〜」、説明文・ラベル・透かしは「文字: 〜」として入れる。\n"
-        "- missing: 識別特徴が無い、数が違う、位置が違う、色相が明らかに違う場合に"
+        "- 見える部位の色相が公式と明らかに違えば、violations に「配色: 部位・描かれた色・設定色」と入れる。"
+        "陰影や隠れた部位は含めない。同じ指摘を missing に重ねて書かない。\n"
+        "- missing: 識別特徴が無い、数が違う、位置が違う場合に"
         f"「〜: 設定ではどうか」の形で入れる。{tail_rule}"
         + ("番号や紋章は位置と字形を確認し、" if cue_rules.has(spec, "number") else "") + "重複は 1 体の 1 つの姿または五方向図の 1 方向図の内部だけで判定する。"
-        "sequence の別の姿や五方向図の別方向図に同じ記号が描かれている場合は重複にしない。\n"
+        "同じ姿で同じ番号を増やした場合は「番号の重複: 」を付ける。sequence の別の姿や五方向図の別方向図に同じ記号が描かれている場合は重複にしない。\n"
         "- composition_issues: " + composition_rule
         + "腕・脚・靴・耳などの部位が設定より多い（靴が 4 つ、脚が 2 組など）場合は、破綻として入れる。\n"
         "- 指定どおりの変形（顔の拡大、衣装が面に沿う、手足の収納）は問題にしない。"
@@ -338,7 +340,7 @@ def inspect_joint_mixing(image: Path, characters: list[dict[str, Any]], vision: 
     ``basis`` は各キャラクターの検査を通ったラフ（``characters`` と同じ順）。渡すと、それを配色の基準にして、
     ほかのキャラクターの色が混ざっていないかも見る（2026-11-25 の寝室で、63 の背もたれの髪色が 26 のピンクに
     寄ったが、識別記号だけの検査では拾えなかった。GeneratorsAI の合同の検査と同じ観点）。
-    見つけた取り違えと検査状態を返す。直しはしない（記録して、依頼者に見せる）。
+    見つけた取り違えと検査状態を返す。清書のやり直し判定にも使う。
     """
     basis = basis or []
     listed = "\n".join(
@@ -391,8 +393,8 @@ _MEASURE_PROMPT = (
 _RETRY_PREFIXES = {
     "composition_issues": ("赤入れ未反映", "赤入れの印"),
     # 尾の本数の指摘は _pop_tail_counts が tail_counts へ移すので、ここに残る「尾」は配置などの指摘だけ
-    "missing": ("尾", "番号", "重複"),
-    "violations": ("番号", "重複"),
+    "missing": ("尾", "番号", "重複", "配色"),
+    "violations": ("番号", "重複", "配色"),
 }
 
 
@@ -489,7 +491,7 @@ def inspect_rough(image: Path, prompt: str, official: list[dict[str, Any]], visi
 
 def inspect_final(image: Path, *, character: dict[str, Any], spec: dict[str, Any], layout: str, amount: float,
                   design: dict[str, Any], references: list[dict[str, Any]], vision: Vision) -> dict[str, Any]:
-    """1 体の完成画像を、ラフと同じ観点で検査する。直しはしない（記録して、依頼者に見せる）。
+    """1 体の完成画像を、ラフと同じ観点で検査する。清書のやり直し判定にも使う。
 
     清書で入る破綻（番号の重複、部位の数）は、ラフの検査では見つけられない。2026-11-21 の 58 のカードで、
     完成画像に番号が 2 か所、靴が 4 つ描かれた。
@@ -520,7 +522,7 @@ def final_issues(found: dict[str, Any]) -> list[str]:
 
 
 def retry_issues(found: dict[str, Any]) -> list[str]:
-    """清書をやり直すきっかけにする指摘: 形状、赤入れの未反映・印、尾の本数、番号の重複。"""
+    """清書をやり直すきっかけにする指摘: 形状、赤入れ、尾の配置、番号、配色。"""
     issues = list(found["shape_issues"])
     for key, prefixes in _RETRY_PREFIXES.items():
         issues += [item for item in found[key] if item.lstrip().startswith(prefixes)]
@@ -648,7 +650,8 @@ def correct_roughs(
 
     passed: list[Path] = []
     corrected: list[Path] = []
-    ranked: list[tuple[int, Path]] = []
+    ranked: list[tuple[tuple[int, int, int], Path]] = []
+    remaining: dict[Path, list[str]] = {}
     log: list[dict[str, Any]] = []
     for index, rough in enumerate(roughs, start=1):
         analysis = inspect_rough(rough, inspection, official, vision, character, layout, markup, spec, target)
@@ -701,6 +704,8 @@ def correct_roughs(
             print(f"[INFO] Stage 4: ラフ {index} の{'修正' if entry['action'] == 'corrected' else '作り直し'}を再検査"
                   + ("できませんでした" if final["skipped"] else
                      f" → 指摘 {_rank(entry, final)[1]} 件"))
+        if not final["skipped"]:
+            remaining[result_path] = final_issues(final)
         ranked.append((_rank(entry, final), result_path))
         log.append(entry)
         print(f"[INFO] Stage 4: ラフ {index} → {entry['action']}（指摘 {issue_count} 件）")
@@ -708,4 +713,4 @@ def correct_roughs(
     (stage_dir / "analysis_log.json").write_text(
         json.dumps(log, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     ordered = [path for _, path in sorted(ranked, key=lambda item: item[0])]
-    return {"passed": passed, "corrected": corrected, "all": ordered, "log": log}
+    return {"passed": passed, "corrected": corrected, "all": ordered, "log": log, "remaining": remaining}

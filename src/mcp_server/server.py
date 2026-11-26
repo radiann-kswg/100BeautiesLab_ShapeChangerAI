@@ -79,6 +79,8 @@ _PROVIDER = ("画像モデル。mixed（既定。ラフと清書は Gemini、Sta
              "GPT Image。GPT Image が失敗したら Gemini で直す）")
 ImageRole = Literal["base", "markup", "composition", "reference", "object"]
 Provenance = Literal["own_generated", "own_work", "own_photo", "cc0", "public_domain"]
+_TRIPO_CHECK = ("true にすると、完成画像を Tripo で 3D にし、収納・非表示の手足が形の外へ出ていないかを記録する"
+                "（1 体のみ。1 枚 20 クレジット前後・2 分ほど。記録だけで、やり直しには使わない）")
 _DRY_RUN = "true にすると生成せず、プロンプトと役割の付いた画像の一覧を返す（画像の生成は呼ばない）。生成の前に必ず確かめる"
 _WRITE = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True}
 _READ = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
@@ -147,6 +149,7 @@ class _Common(_Base):
     count: int = Field(1, ge=1, le=4, description="完成画像の枚数")
     rough_count: Optional[int] = Field(None, ge=1, le=5, description="ラフの枚数（既定は単体 3、合同は 1 体あたり 2）")
     skip_canva: bool = Field(False, description="Canva 仕上げを省く")
+    tripo_check: bool = Field(False, description=_TRIPO_CHECK)
     provider: Provider = Field("mixed", description=_PROVIDER)
     work: Optional[str] = Field(None, description="作品キー（例: NumberTales, SinisterChangingGirls）")
 
@@ -276,6 +279,7 @@ class IterateInput(_Base):
     dry_run: bool = Field(False, description=_DRY_RUN + "。上書きした指定は overrides に「前回 → 今回」で出る")
     count: Optional[int] = Field(None, ge=1, le=4)
     skip_canva: bool = False
+    tripo_check: bool = Field(False, description=_TRIPO_CHECK + "。前回の指定は引き継がない")
     # 描き方の指定の上書き（キャラクター・形状・物・layout は変えられない）
     arms: Optional[Literal["keep", "fold", "hide", ""]] = Field(None, description=_KEEP)
     legs: Optional[Literal["keep", "fold", "hide", ""]] = Field(None, description=_KEEP)
@@ -395,7 +399,8 @@ async def shapechange_iterate(params: IterateInput) -> str:
         return _json({"status": "error", "message": "revisions（変える点）、赤入れ画像（images の role: markup）、"
                                                      "描き方の指定の上書きのどれかを指定してください。"})
     overrides = {"images": [image.model_dump() for image in params.images], "quick": params.quick,
-                 "count": params.count or (1 if params.quick else None), "skip_canva": params.skip_canva}
+                 "count": params.count or (1 if params.quick else None), "skip_canva": params.skip_canva,
+                 "tripo_check": params.tripo_check}
     try:
         argv = await asyncio.to_thread(tools.iterate_argv, params.run_id, params.revisions, overrides,
                                        changes, subject_changes)

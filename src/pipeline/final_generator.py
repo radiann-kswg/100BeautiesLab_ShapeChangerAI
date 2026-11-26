@@ -8,7 +8,8 @@ Stage 4 の画像を完成画像として使う。Canva の連携が設定され
 from __future__ import annotations
 
 import shutil
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
@@ -19,13 +20,13 @@ Generator = Callable[..., GenerationResult]
 
 SINGLE_HEADER = (
     "[清書の依頼]\n"
-    "先頭の参照は、検査を通ったラフです。ラフの良い点を統合して、1 枚の完成イラストとして清書してください。\n"
+    "先頭の参照は、清書用に選んだラフです。ラフの良い点を統合して、1 枚の完成イラストとして清書してください。\n"
     "形状とキャラクターの識別特徴は下の作画指定を守り、線と塗りは公式画像に合わせます。"
     "ラフに残っている崩れや余計な要素は引き継がないでください。\n\n"
 )
 JOINT_HEADER = (
     "[清書の依頼]\n"
-    "先頭の参照は、キャラクターごとの検査を通ったラフです。それぞれの形状と識別特徴を保ったまま、"
+    "先頭の参照は、キャラクターごとに選んだ清書用のラフです。それぞれの形状と識別特徴を保ったまま、"
     "全員を 1 枚の完成イラストに描いてください。線と塗りは公式画像に合わせます。"
     "ラフに残っている崩れや余計な要素は引き継がないでください。\n\n"
 )
@@ -33,18 +34,27 @@ JOINT_HEADER = (
 
 RETRY_HEADER = (
     "[清書のやり直し]\n"
-    "前回の清書で、次の問題が見つかりました。これを解消して、最初から清書し直してください。\n"
+    "前回の清書で、次の問題が見つかりました。指摘された部位を直し、正しい輪郭・手足の収まり・番号の個数と位置・部位ごとの配色を保ってください。\n"
 )
 
 @dataclass
-class IncompleteReview:
-    """合同で一部の検査ができなかった。確認できた指摘はやり直しに使えるが、この画像を改善済みとは判定できない。"""
+class FinalReview:
+    reasons: list[str] = field(default_factory=list)
+    details: list[str] = field(default_factory=list)
+    counts: Counter[tuple[str, str]] = field(default_factory=Counter)
+    complete: bool = True
 
-    known_issues: list[str]
+    def add(self, subject: str, category: str, issue: str) -> None:
+        self.reasons.append(f"{subject}: {issue}" if subject else issue)
+        self.counts[subject, category] += 1
+
+    def improves(self, original: FinalReview) -> bool:
+        # 57 の真球では、手足の指摘が減ったやり直しで両袖に番号が増えた。
+        return (self.complete and len(self.reasons) < len(original.reasons)
+                and self.counts <= original.counts)
 
 
-# 全項目を検査できた場合は指摘のリスト、判定できなければ None を返す。
-Review = Callable[[Path], list[str] | IncompleteReview | None]
+Review = Callable[[Path], FinalReview]
 
 
 def rough_reference(path: Path, role: str = "検査を通ったラフ") -> dict[str, Any]:
@@ -94,14 +104,14 @@ def generate_finals(
 
     for index, image in enumerate(list(synth) if review else []):
         original_review = review(image)
-        issues = original_review.known_issues if isinstance(original_review, IncompleteReview) else original_review
+        issues = original_review.reasons
         if not issues or not drawn:
             continue
         entry: dict[str, Any] = {"from": image.name, "reason": issues, "kept": image.name}
         retries.append(entry)
         try:
             redo = generator(
-                RETRY_HEADER + "\n".join(f"- {issue}" for issue in issues) + "\n\n" + header + prompt,
+                RETRY_HEADER + "\n".join(f"- {issue}" for issue in dict.fromkeys([*issues, *original_review.details])) + "\n\n" + header + prompt,
                 references=[*roughs, *references], out_dir=stage_dir,
                 stem=f"{stem}_{index + 1:02d}_retry", aspect=aspect, count=1,
             ).files[0]
@@ -110,8 +120,7 @@ def generate_finals(
             notes.append(f"清書のやり直しに失敗したため、最初の清書を使います（{image.name}）: {err}")
             continue
         entry["to"] = redo.name
-        redo_issues = review(redo)
-        if isinstance(redo_issues, list) and len(redo_issues) < len(issues):
+        if review(redo).improves(original_review):
             synth[index] = redo
             entry["kept"] = redo.name
         notes.append(f"やり直しの対象の指摘があったため清書をやり直しました（{image.name} → {redo.name}）。"
