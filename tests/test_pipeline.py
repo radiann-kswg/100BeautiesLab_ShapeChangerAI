@@ -18,7 +18,8 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from src.pipeline import correction_generator, prompt_builder, shape_pipeline  # noqa: E402
+from src.pipeline import correction_generator, design_reference, prompt_builder, shape_pipeline  # noqa: E402
+from src.utils import dataset  # noqa: E402
 from src.shape.vrc_source import shapechange_root  # noqa: E402
 from src.utils.provider import GenerationResult, ProviderError  # noqa: E402
 
@@ -43,6 +44,41 @@ def test_dry_run_prints_prompt_and_writes_nothing():
     for expected in ("57(イズナ)", "Mode 04 真球", "7 tails in total", "Arabic numeral '57'",
                      "参照1:", "変形前: 身長 152 cm", "約 106.4 cm"):
         assert expected in out, expected
+
+
+def test_corefolder_prompt_uses_corefolder_references_and_no_humanoid_outfit():
+    # 2026-11-25 の 42・58 は、コアフォルダから変形させても箱が人型の服を着た（設定画と衣装の色に引っ張られた）
+    _, out, _ = _run(["--badge", "58", "--form", "corefolder", "--mode", "0", "--dry-run"])
+    refs = [line for line in out.splitlines() if line.startswith("[INFO]") and "参照" in line]
+    assert "corefolder/58/" in refs[0] and "/concept/" in refs[-1] and "コアフォルダの姿だけを見る" in refs[-1]
+    assert "服を着ておらず" in out and "襟・衣装の前面" not in out and "靴底" not in out
+    assert "#85E6EA" not in out and "stature" not in out       # 人型の服の色と背丈は渡さない
+    _, cylinder, _ = _run(["--badge", "58", "--form", "corefolder", "--mode", "6", "--dry-run"])
+    assert "上端の円い面だけに置き" in cylinder and "正面に顔" not in cylinder   # 顔の位置は形状の記述に任せる
+    _, humanoid, _ = _run(["--badge", "58", "--form", "humanoid", "--mode", "0", "--dry-run"])
+    assert "#85E6EA" in humanoid and "襟・衣装の前面" in humanoid
+
+
+def test_named_state_uses_its_own_reference_and_observes_only_that_state():
+    # 巳刻カミツの獣化は、AIHints の forms.beasted.reference_images にしか描かれていない（以前は参照画像 0 枚）
+    _, out, _ = _run(["--badge", "SAR-EZ6", "--state", "beasted", "--mode", "4", "--dry-run"])
+    refs = [line for line in out.splitlines() if line.startswith("[INFO]") and "参照" in line]
+    assert refs and "状態 beasted の姿" in refs[0] and refs[0].endswith("art_imgSAR-EZ6-B.png")
+    assert "描くのは状態 beasted の姿" in out and "この状態に無い手足" in out
+    assert "通常の状態・通常衣装の姿を写している" not in out   # 状態を選んだのに参照画像を「通常の姿」と書かない
+    _, normal, _ = _run(["--badge", "SAR-EZ6", "--mode", "4", "--dry-run"])     # 代表画像が無いので AIHints の共通の枠を使う
+    assert [line for line in normal.splitlines() if "参照1:" in line][0].endswith("art_imgSAR-EZ6-A.png")
+    seen: list[str] = []
+
+    def vision(prompt, images):
+        seen.append(prompt)
+        return {"observations": ["白い髪"], "unknowns": [], "conflicts": []}
+
+    record = dataset.find_character(badge="SCG-E")          # 六花ルノ。設定画に豹変前と豹変後が並ぶ
+    with tempfile.TemporaryDirectory() as tmp:
+        design_reference.observe_design(dataset.summarize_character(record),
+                                        dataset.collect_reference_images(record, None), Path(tmp), vision=vision)
+    assert "観察するのは状態 beforeChange の姿" in seen[0] and "afterChanged" in seen[0]
 
 
 def test_layouts_and_midway_change_the_composition():
@@ -689,7 +725,7 @@ def test_iterate_starts_from_a_previous_result_and_records_the_link():
 def test_state_and_costume_reach_the_prompt_and_the_inspection():
     code, out, _ = _run(["--badge", "SAR-EZ6", "--mode", "4", "--state", "beasted", "--dry-run"])
     assert code == 0 and "- 状態: beasted（設定資料にある状態）" in out and "選べる状態: beasted, normal" in out
-    assert "この指定を採る" in out and "体型と衣装・着用物だけ" not in out          # 名前で選んだ状態は DB の項目に従う
+    assert "上の外見の項目（この状態のもの）に合う姿" in out and "体型と衣装・着用物だけ" not in out  # 名前で選んだ状態は DB の項目に従う
     _, out, _ = _run(["--badge", "14", "--mode", "4", "--state", "ブレザーを脱いでいる", "--dry-run"])
     assert "- 状態の指定: ブレザーを脱いでいる" in out and "変えてよいのは、体型と衣装・着用物だけ" in out
     assert "外してよい着用物は、着脱できる設定のもの（" in out

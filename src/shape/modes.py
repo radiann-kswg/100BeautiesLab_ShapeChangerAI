@@ -180,6 +180,31 @@ def build_shape_spec(
     }
 
 
+def from_corefolder(spec: dict[str, Any]) -> dict[str, Any]:
+    """コアフォルダ（ナンバーテールズの丸い姿）から変形する仕様にする。
+
+    ``mode_descriptions.json`` の面・途中の記述は人型の姿が前提（襟・衣装・靴底）で、2026-11-25 の 42・58 では
+    コアフォルダから変形させても箱が人型の服を着た。コアフォルダには服も腕も脚も無い。
+
+    顔・耳・尾の位置は形状ごとに違う（円柱・低い円盤は顔が上の面）ので、ここでは決めず、``face_ja`` と
+    耳と尾の記述に任せる。
+    """
+    spec.update(
+        surface_ja="コアフォルダの丸い体の配色と模様（体の地色、色の違う部分、番号）が、そのまま形状の面を覆う。"
+        "顔と髪の位置は「顔」の記述に、耳と尾の出し方は「耳と尾」の記述に従い、顔と反対の側には体の背中側の配色が来る。"
+        "服・襟・ボタン・靴は無い（コアフォルダの姿は服を着ていない）。",
+        surface_en="The corefolder body's own colours and markings (base colour, differently coloured patches, number)"
+        " cover the shape's surfaces directly. Place the face and hair as the face line says and the ears and tails"
+        " as the ears-and-tail line says; the side opposite the face shows the body's back colours."
+        " There is no clothing, collar, button or shoe: the corefolder form wears no clothes.",
+        midway_ja="コアフォルダの丸い体が、指定の形へ向かって少しずつ変わっていく。腕・脚・服は現れない。",
+        midway_en="The round corefolder body gradually reshapes toward the target shape; no arms, legs or clothes appear.",
+    )
+    if spec["limbs"]["control"] == "selectable":
+        spec["limbs"].update(arms="hide", legs="hide")     # 元から腕も脚も無い
+    return spec
+
+
 def limb_text(spec: dict[str, Any], limb: str) -> tuple[str, str] | None:
     """腕（"arms"）・脚（"legs"）の扱いの文（日本語, 英語）。選べない形状では None。"""
     choice = spec["limbs"].get(limb)

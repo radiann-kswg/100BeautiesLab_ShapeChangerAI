@@ -45,7 +45,15 @@ def _character_block(character: dict[str, Any]) -> list[str]:
     lines = ["[キャラクター（変形前の姿）]", f"- 名前: {name}"]
     if character.get("work_title_ja"):
         lines.append(f"- 作品: {character['work_title_ja']}")
-    if character.get("form"):
+    if character.get("form") == "corefolder":
+        lines += [
+            "- 変形前の形態: コアフォルダ（丸いクッションのような球体の体に、顔・髪・耳・尾が付く姿）。服を着ておらず、腕も脚も無い。"
+            "外見の基準は、参照画像のコアフォルダの姿。人型の姿の服・体型・手足は描かない。",
+            "  Before the transformation the character is in corefolder form: a round, cushion-like ball body with"
+            " the face, hair, ears and tails attached, wearing no clothes and having no arms or legs. Follow the"
+            " corefolder references; never draw the humanoid form's outfit, body or limbs.",
+        ]
+    elif character.get("form"):
         lines.append(f"- 変形前の形態: {character['form']} form")
     if character.get("height_cm"):
         note = f"（{character['height_note']}）" if character.get("height_note") else ""
@@ -56,6 +64,8 @@ def _character_block(character: dict[str, Any]) -> list[str]:
         character["identity_tags"] + character["silhouette_features"]
         + character["form_features"] + character["attached_items"]
     )
+    if character.get("form") == "corefolder":   # 背丈（人型の身長）の語は、丸い体と食い違う
+        features = [item for item in features if "stature" not in item.lower()]
     if features:
         lines.append(f"- 外見の特徴: {', '.join(features)}")
     for detail in character["appearance_details"]:
@@ -94,8 +104,16 @@ def state_lines(character: dict[str, Any]) -> list[str]:
             items = " / ".join(character.get("detachable") or [])
             lines.append(f"- 外してよい着用物は、着脱できる設定のもの（{items}）だけ。ほかの衣装は着たままにする。" if items
                          else "- 着脱できる設定の着用物は無い。衣装を脱がせる指定は反映しない。")
-    lines.append("- 公式の参照画像と観察は、通常の状態・通常衣装の姿を写している。体型と衣装がこの指定と食い違うときは、"
-                 "この指定を採る。顔立ち・髪・配色の基準は参照画像のまま。")
+    if character.get("state"):
+        # 設定画には通常の姿と別の状態が並ぶことがある（六花ルノの豹変後）。「通常の姿を写している」と書くと、
+        # 状態の特徴（耳・尾・瞳）を参照画像の通常の姿で打ち消してしまう。
+        lines.append(f"- 描くのは状態 {character['state']} の姿。参照画像に別の状態の姿も描かれているときは、"
+                     "上の外見の項目（この状態のもの）に合う姿だけを見る。顔立ち・髪・配色の基準は参照画像のまま。")
+        lines.append("- この状態で体のつくり（手足の有無、胴の形）が変わるなら、形状の面と腕・脚の記述より、この状態の体を"
+                     "優先する。この状態に無い手足・袖・靴は描かない。")
+    if character.get("costume") or character.get("state_note") or character.get("costume_note"):
+        lines.append("- 公式の参照画像と観察は、主に通常の状態・通常衣装の姿を写している。体型と衣装がこの指定と食い違うときは、"
+                     "この指定を採る。顔立ち・髪・配色の基準は参照画像のまま。")
     return ["[状態と衣装の指定（変形前の姿）]", *lines]
 
 
@@ -136,13 +154,17 @@ def _keep_block(character: dict[str, Any], spec: dict[str, Any] | None = None) -
         ]
         return lines + [f"- {item}" for item in character["immutable_constraints"]]
     number_ja, number_en = _number_rule(spec, "形状の表面")
+    corefolder = character.get("form") == "corefolder"
     lines = [
         "[変形後も維持する特徴（必須）]",
-        "- 髪の色と髪型の特徴、瞳の色、顔立ち、衣装の色と柄を変えない。",
+        "- 髪の色と髪型の特徴、瞳の色、顔立ち、"
+        + ("コアフォルダの体の配色と模様を変えない。服は描き足さない。" if corefolder else "衣装の色と柄を変えない。"),
         "- 耳の種類、尾の種類と本数を変えず、数えられる形で残す。",
         number_ja,
         "- 同じ記号の重複は禁止するが、対象は各姿・各方向図の1体の内部に限る。別の姿・方向図には必要に応じて同じ記号を描く。",
-        "Keep the hair colour, eye colour, facial features, outfit colours and patterns, ear type,"
+        "Keep the hair colour, eye colour, facial features, "
+        + ("the corefolder body's colours and markings (add no clothes)" if corefolder
+           else "outfit colours and patterns") + ", ear type,"
         f" tail type and exact tail count unchanged. {number_en}"
         " Duplicate markings are prohibited only within each individual figure in each state or view;"
         " repeat the same marking in other states or views as needed.",
@@ -478,8 +500,9 @@ def _closing_blocks(references: list[dict[str, Any]] | None, scene: str, style: 
             "- 素材感はその物らしく描き（ビニール、布、陶器、木など）、配色と模様は元の髪・肌・衣装から取る。無関係な色や模様を足さない。",
         ] if is_object else [
             "- 全年齢向け。形状変化は玩具やクッションのようにコミカルで柔らかく描き、" + face,
-            "- 痛み・損傷・流血・破れた衣装の表現は入れない。衣装は着たまま形状の面に沿わせる。",
-            "- 形状の表面は元の肌・髪・衣装の色と質感で構成し、無関係な材質や模様を足さない。",
+            "- 痛み・損傷・流血・破れた衣装の表現は入れない。服を着た姿なら、衣装は着たまま形状の面に沿わせる。"
+            "服の無い姿（コアフォルダなど）には服を描き足さない。",
+            "- 形状の表面は元の肌・髪・衣装（服の無い姿では体）の色と質感で構成し、無関係な材質や模様を足さない。",
         ]),
         f"- 画風: {style or ('参照画像の線と塗りに合わせる。' if references else '線のはっきりしたシンプルなアニメ調。')}",
         f"- 背景: {'場面の指定に従う。' if scene else '白の無地。'}",

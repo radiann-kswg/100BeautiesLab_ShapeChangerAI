@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 from typing import Any, Callable
 
+from ..utils.dataset import _DEFAULT_STATES
 from ..utils.provider import ProviderError
 
 Vision = Callable[[str, list[tuple[str, Path]]], dict[str, Any]]
@@ -55,13 +56,23 @@ def observe_design(
     log_path = stage_dir / "observation.json"
     official = [ref for ref in references if ref.get("official")][:_MAX_IMAGES]
     form = f"（{character['form']} form）" if character.get("form") else ""
+    # 設定画に複数の状態が並ぶ作品（豹変系女子・獣爾騎兵）では、どの状態を観察するかを書く。書かないと、
+    # 描かない状態の耳・尾・瞳まで観察に混ざる。
+    states = character.get("states") or []
+    target = character.get("state") or next((s for s in states if s in _DEFAULT_STATES), "")
+    others = [s for s in states if s != target]
     prompt = (
         f"公式設定画像から {character['name_ja']}{form} だけを観察してください。"
         "他のキャラクターや別形態の特徴は含めないでください。\n"
         "耳、尾の本数と束の構成、髪型、瞳、衣装の各パーツ、配色、番号や紋章の位置と字形、"
         "左右で異なる要素を観察してください。左右はキャラクター自身の左右で書き、"
         "隠れて見えない部位は推測せず unknowns に入れてください。\n"
-        "下の設定資料が正典です。設定資料と食い違う観察は conflicts だけに入れてください。\n"
+        + ("観察するのはコアフォルダ（丸い球体の体）の姿だけです。設定画に並ぶ人型の姿の服・手足・体型・服の色は"
+           "observations に入れないでください。体の地色と色の違う部分、首や体の飾りを観察してください。\n"
+           if character.get("form") == "corefolder" else "")
+        + (f"観察するのは状態 {target or '通常'} の姿です。画像に別の状態（{' / '.join(others)}）の姿も描かれているときは、"
+           "その姿だけの特徴を observations に入れないでください。\n" if others else "")
+        + "下の設定資料が正典です。設定資料と食い違う観察は conflicts だけに入れてください。\n"
         "JSON の observations / unknowns / conflicts に、日本語の文字列配列で返してください。\n"
         "[設定資料]\n" + json.dumps(_canon(character), ensure_ascii=False)
     )
