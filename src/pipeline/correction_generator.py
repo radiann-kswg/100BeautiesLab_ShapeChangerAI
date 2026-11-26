@@ -667,7 +667,7 @@ def correct_roughs(
             # 作り直しは形状の指摘だけで決める（GeneratorsAI も「形態として存在しない特徴」の件数だけで決める）。
             # 左右反転・番号・蛇足は部分修正で直せる。gpt-6.2-sol は 1 枚に 10 件以上を具体的に挙げ、違反まで数えると
             # ラフが全部作り直しになった（2026-11-26 の 132502。#25）
-            severe = not sides and len(analysis["shape_issues"]) >= SEVERE_THRESHOLD
+            severe = len(analysis["shape_issues"]) >= SEVERE_THRESHOLD
             notes = []
             if fix:
                 notes.append("直すこと:\n" + "\n".join(f"- {item}" for item in fix))
@@ -706,7 +706,8 @@ def correct_roughs(
             # 作り直しは最初から描いた絵なので、元のラフより悪くなることもある
             final = inspect_rough(result_path, inspection, official, vision, character, layout, markup, spec, target)
             entry["recheck"] = final
-            if sides:
+            side_edit = entry["action"] == "corrected" and bool(sides)
+            if side_edit:
                 eligible = (not final["skipped"] and not (final.get("measurements") or {}).get("error")
                             and not any(v.lstrip().startswith(laterality.PREFIXES) for v in final["violations"])
                             and all(len(final[k]) <= len(analysis[k]) for k in _ISSUE_KEYS))
@@ -719,7 +720,7 @@ def correct_roughs(
                     result_path, final = rough, analysis
             result_note = "未確認" if final["skipped"] else f"指摘 {_rank(entry, final)[1]} 件"
             print(f"[INFO] Stage 4: ラフ {index} の再検査後に採用した画像: {result_path.name}（{result_note}）")
-            if sides:
+            if side_edit:
                 entry["kept"] = result_path.name
         if not final["skipped"]:
             remaining[result_path] = final_issues(final)

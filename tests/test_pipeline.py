@@ -1067,6 +1067,28 @@ def test_canva_finishing_runs_only_with_this_repos_own_token():
                 os.environ[key] = value
 
 
+def test_shape_and_side_findings_redraw_rough_and_final():
+    side = "左右反転: 腕章を画面右から左へ"
+    mixed = {**_SEVERE, "violations": [side]}
+    vision = _fake_vision([mixed])
+    vision.recheck = {**_OK, "violations": [side]}
+    vision.final = [mixed, _OK]
+    painter = _FakeGenerator()
+    with tempfile.TemporaryDirectory() as tmp:
+        code, out, _ = _run(["--badge=57", "--mode=4", "--rough-count=1", "--skip-canva", "--out", tmp],
+                            generate=painter, vision=vision)
+        assert code == 0, out
+        (run_dir,) = Path(tmp).iterdir()
+        (rough,) = json.loads((run_dir / "stage4_correct" / "analysis_log.json").read_text("utf-8"))
+        assert rough["action"] == "regenerated" and rough["recheck"]["violations"] == [side]
+        assert "side_edit_check" not in rough
+    assert len(painter.calls) == 4
+    redraw, final, retry = painter.calls[1:]
+    assert side in redraw["prompt"] and side in final["prompt"]
+    assert "[清書のやり直し]" in retry["prompt"] and side in retry["prompt"]
+    assert _SEVERE["shape_issues"][0] in retry["prompt"]
+
+
 def test_side_edit_final_uses_original_and_only_keeps_verified_local_edit():
     flagged = {**_OK, "violations": ["左右反転: 腕章を画面右から左へ"]}
     for localized in (True, False):

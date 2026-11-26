@@ -113,8 +113,8 @@ def generate_finals(
             continue
         entry: dict[str, Any] = {"from": image.name, "reason": issues, "kept": image.name}
         retries.append(entry)
-        sides = any(category == "左右反転" for _, category in original_review.counts)
-        if sides:
+        side_edit = {category for _, category in original_review.counts} == {"左右反転"}
+        if side_edit:
             entry["method"] = "side_edit"
             retry_generator = editor or generator
             retry_refs = [rough_reference(image, "部分修正する清書"), *[r for r in references if r.get("official")]]
@@ -139,7 +139,7 @@ def generate_finals(
         entry["to"] = redo.name
         candidate_review = review(redo)
         improved = candidate_review.improves(original_review)
-        if sides:
+        if side_edit:
             eligible = (improved and original_review.complete and vision is not None
                         and not any(category == "左右反転" for _, category in candidate_review.counts))
             comparison = laterality.check_edit(image, redo, issues, vision) if eligible else {"accepted": False}
