@@ -602,12 +602,13 @@ def correct_roughs(
         if entry["action"] in ("passed", "kept_after_failed_fix"):
             passed.append(rough)
         # 修正済みは指摘を反映した前提で、問題の無かったラフの次に並べる。修正済みどうしは、元の指摘が少ない順
-        # （合同の清書は先頭の 1 枚だけを使う）。数えられなかったラフは、指摘が無くても確かめた絵より後ろにする
-        # （2026-11-26 に、gpt-4o が数えるのを断ったラフが「指摘なし」で先頭になった）
-        unverified = bool((analysis.get("measurements") or {}).get("error"))
+        # （合同の清書は先頭の 1 枚だけを使う）。検査か数え上げを断られたラフは、指摘 0 件に見えても確かめていない
+        # ので、修正済みより後ろにする（2026-11-26 の 120940 で、数えるのを断られたラフが清書の基準になった。
+        # 検査そのものを断られたラフは measurements を持たないので、skipped も見る）
+        unverified = bool(analysis["skipped"] or (analysis.get("measurements") or {}).get("error"))
         tier = 0 if entry["action"] == "passed" and not issue_count and not unverified else (
-            1 if entry["action"] == "passed" and not issue_count else
-            2 if entry["action"] in ("corrected", "regenerated") else 3)
+            1 if entry["action"] in ("corrected", "regenerated") else
+            2 if entry["action"] == "passed" else 3)
         ranked.append(((tier, issue_count), result_path))
         log.append(entry)
         print(f"[INFO] Stage 4: ラフ {index} → {entry['action']}（指摘 {issue_count} 件）")

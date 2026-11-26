@@ -297,6 +297,26 @@ def test_five_stages_inspect_fix_and_finalize():
     assert any("Canva" in note for note in meta["stages"]["stage5"]["notes"])   # 連携が無ければ省いたと記録する
 
 
+def test_roughs_whose_inspection_was_refused_are_ranked_after_checked_ones():
+    # 2026-11-26 の 120940 で、gpt-4o が数えるのを断ったラフが「指摘なし」で清書の基準になった。
+    # 検査そのものを断られたラフも同じ（measurements が無いので、以前は確かめた絵と同じ先頭に並んだ）
+    for case in ("inspection", "count"):
+        generator = _FakeGenerator()
+        if case == "inspection":
+            vision = _fake_vision([ProviderError("I'm sorry, I can't assist"), _LIGHT, _OK])
+        else:
+            vision = _fake_vision([_OK, _LIGHT, _OK])
+            vision.measurements = [ProviderError("refused"), dict(_COUNTED), dict(_COUNTED), dict(_COUNTED)]
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, _ = _run(["--badge", "57", "--mode", "4", "--out", tmp, "--skip-canva"],
+                                generate=generator, vision=vision)
+        rough_call, fix_call, synth_call = generator.calls
+        assert code == 0 and fix_call["stem"] == "rough_02_corrected", (case, out)
+        # 確かめて指摘の無いラフ → 修正したラフ の順。断られたラフ 1 は清書の参照（上位 2 枚）に入らない
+        assert [Path(ref["path"]).name for ref in synth_call["references"][:2]] == [
+            "rough_03.png", "rough_02_corrected_01.png"], case
+
+
 def test_mixed_provider_fixes_roughs_with_the_editor_and_draws_the_rest_with_the_main_model():
     draw, fix = _FakeGenerator(), _FakeGenerator()
     original = shape_pipeline._provider
