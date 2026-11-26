@@ -90,8 +90,9 @@ def _hidden_number(character: dict[str, Any]) -> bool:
 _TAIL_COUNT_RULE = "尾の本数は数えない（別に数えて記録する）。"
 
 
-#: 尾の本数の指摘（「尾: 4 本しかない」「尻尾が 4 本しかなく」）。配置の指摘（「尾: 配置が〜」）は除く
-_TAIL_COUNT = re.compile(r"(尾|しっぽ)[^。]*?\d+\s*本")
+#: 尾の本数の指摘（「尾: 4 本しかない」「尻尾が 4 本しかなく」「尾: 本数が少ない」）。配置・色の指摘
+#: （「尾: 配置が〜」「尾の先端が 1 本だけ橙色」）は除く（PR #26 の追試）
+_TAIL_COUNT = re.compile(r"(尾|しっぽ)[^。]*?(\d+\s*本|本数)")
 
 
 def _pop_tail_counts(result: dict[str, Any]) -> list[str]:
@@ -99,7 +100,8 @@ def _pop_tail_counts(result: dict[str, Any]) -> list[str]:
     # ponytail: 「尾」の後に「〜本」がある文を本数の指摘とみなす。数字を漢数字で書かれたら取りこぼす
     moved: list[str] = []
     for key in _ISSUE_KEYS:
-        counts = [item for item in result[key] if _TAIL_COUNT.search(item) and "配置" not in item]
+        counts = [item for item in result[key]
+                  if _TAIL_COUNT.search(item) and "配置" not in item and "色" not in item]
         result[key] = [item for item in result[key] if item not in counts]
         moved += counts
     return moved

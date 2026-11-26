@@ -362,9 +362,13 @@ def test_partial_fix_keeps_a_midway_transformation():
 def test_tail_counts_are_taken_out_whatever_the_wording_and_the_joint_target_survives_a_scene():
     # PR #26 のレビュー: 尾の本数は言い回しや欄が違っても指摘に残さない。配置の指摘は残す
     found = {"shape_issues": ["尾が片側に重なっている"], "violations": ["尾: 4本しかない"],
-             "missing": ["尻尾が4本しかなく、設定は7本", "尾: 配置が指定と違う（右上の 1 本が無い）"], "composition_issues": []}
-    assert correction_generator._pop_tail_counts(found) == ["尾: 4本しかない", "尻尾が4本しかなく、設定は7本"]
-    assert found["violations"] == [] and found["missing"] == ["尾: 配置が指定と違う（右上の 1 本が無い）"]
+             "missing": ["尻尾が4本しかなく、設定は7本", "尾: 配置が指定と違う（右上の 1 本が無い）", "尾: 本数が少ない"],
+             "composition_issues": []}
+    found["violations"].append("尾の先端が1本だけ橙色。公式は銀色")       # 色の違反は本数の指摘ではない
+    assert correction_generator._pop_tail_counts(found) == [
+        "尾: 4本しかない", "尻尾が4本しかなく、設定は7本", "尾: 本数が少ない"]
+    assert found["violations"] == ["尾の先端が1本だけ橙色。公式は銀色"]
+    assert found["missing"] == ["尾: 配置が指定と違う（右上の 1 本が無い）"]
     assert found["shape_issues"] == ["尾が片側に重なっている"]
     # 合同の 1 体ずつの検査は、場面に溶け込む構図でも、誰を検査するかを書く
     from src.shape import cues

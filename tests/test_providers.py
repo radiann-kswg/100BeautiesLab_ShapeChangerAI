@@ -108,15 +108,19 @@ def test_vision_asks_once_more_after_a_refusal():
     # #25 の 6: 2026-11-26 に gpt-4o が検査と数え上げを断った。何の検査かを書き添えて 1 回だけ聞き直す
     from src.openai import vision
 
+    # 途中で切れた答え（finish_reason=length）は、形の正しい JSON でも聞き直す（PR #26 の追試）
     for answers, expected in ((["", '{"tail_tips": []}'], {"tail_tips": []}),
-                              (["I'm sorry, I can't help with that.", "I'm sorry."], None)):
+                              (["I'm sorry, I can't help with that.", "I'm sorry."], None),
+                              ([("length", '{"tail_tips": []}'), '{"tail_tips": [{}]}'], {"tail_tips": [{}]})):
         calls: list = []
 
         class Completions:
             def create(self, **kwargs):
                 calls.append(kwargs)
-                message = types.SimpleNamespace(content=answers.pop(0), refusal="refused")
-                return types.SimpleNamespace(choices=[types.SimpleNamespace(message=message)])
+                answer = answers.pop(0)
+                reason, answer = answer if isinstance(answer, tuple) else ("stop", answer)
+                message = types.SimpleNamespace(content=answer, refusal="refused")
+                return types.SimpleNamespace(choices=[types.SimpleNamespace(message=message, finish_reason=reason)])
 
         module = types.ModuleType("openai")
         module.OpenAI = lambda **kw: types.SimpleNamespace(chat=types.SimpleNamespace(completions=Completions()))

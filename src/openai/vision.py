@@ -52,8 +52,12 @@ def ask_json(text: str, images: list[tuple[str, Path]]) -> dict[str, Any]:
         for attempt in range(2):
             response = client.chat.completions.create(
                 model=model, messages=[{"role": "user", "content": content}], response_format={"type": "json_object"})
-            message = response.choices[0].message
+            choice = response.choices[0]
+            message = choice.message
             try:
+                # 途中で切れた答えは、形の正しい JSON でも中身が欠けている（PR #26 の追試。GeneratorsAI では上限で切れた）
+                if getattr(choice, "finish_reason", "stop") not in ("stop", None):
+                    raise ProviderError(f"OpenAI Vision ({model}) の回答が途中で終わりました: {choice.finish_reason}")
                 if not message.content:
                     raise ProviderError(f"OpenAI Vision ({model}) が回答を返しませんでした: "
                                         f"{getattr(message, 'refusal', None) or '理由の記載なし'}")
@@ -63,7 +67,8 @@ def ask_json(text: str, images: list[tuple[str, Path]]) -> dict[str, Any]:
                 if attempt:
                     raise
                 # 断られたら、何の検査かを書き添えて 1 回だけ聞き直す（#25 の 6）。聞き直した回数を数えられるように表示する
-                print(f"[WARN] OpenAI Vision ({model}) に断られたため、聞き直します: {(message.content or '')[:80]}")
+                print(f"[WARN] OpenAI Vision ({model}) に断られたか回答が途中で終わったため、聞き直します: "
+                      f"{getattr(choice, 'finish_reason', '')} {(message.content or '')[:80]}")
                 content =[{"type": "text", "text": _RETRY_NOTE + text}, *content[1:]]
     except ProviderError:
         raise
