@@ -1,12 +1,12 @@
-# 公開リポジトリでの開発
+# 非公開リポジトリでの開発
 
-開発も公開も [100BeautiesLab_ShapeChangerAI](https://github.com/radiann-kswg/100BeautiesLab_ShapeChangerAI) で行う（`develop` → Pull Request → `main`）。VM はこのリポジトリの `main` を clone する（[deploy-vm.md](deploy-vm.md)）。ブランチの役割は [AGENTS.md](../AGENTS.md#git-ブランチ運用) にある。
+2026-11-26 以降、開発と変更の共有は非公開の [100BeautiesLab_ShapeChangerAI](https://github.com/radiann-kswg/100BeautiesLab_ShapeChangerAI) で行う（`develop` → Pull Request → `main`）。VM はこのリポジトリの `main` を GitHub 認証つきで取得する（[deploy-vm.md](deploy-vm.md)）。ブランチの役割は [AGENTS.md](../AGENTS.md#git-ブランチ運用) にある。
 
 2026-11-19 の途中までは、非公開の `100BeautiesLab_ShapeChangerAI-Develop` で開発し、履歴をつながない `public` ブランチを通して、このリポジトリの `main` へ 1 コミットずつ写していた。同じ日に開発をこのリポジトリへ移し、`-Develop` は使わなくなった（削除する予定）。非公開側のコミット履歴と Pull Request は持ってきていない。移した時点の内容は、`develop` の 1 コミット（`754864d`）に入っている。公開を決めた経緯は [requirements-5stage-connector.md](requirements-5stage-connector.md)。
 
 ## コミットに入れないもの
 
-`develop` も作業ブランチも、push した時点で公開される。
+`develop` や作業ブランチも、アクセス権のある利用者には共有される。非公開でも以下は追跡しない。
 
 - Cloud Run の URL とプロジェクト番号、API キーなどの秘密の値（`.env` は元から追跡外）
 - 第三者の著作物、モデル、検証用のデータ（このリポジトリには元から置かない）
@@ -26,7 +26,7 @@ git remote set-url origin https://github.com/radiann-kswg/100BeautiesLab_ShapeCh
 git remote -v
 ```
 
-2026-11-19 より前からある作業コピーには、`-Develop` を向いたリモートと、非公開の履歴を持つブランチ（当時の `main`・`develop`・`public` や作業ブランチ）が残っていることがある。それらをこのリポジトリへ push すると、非公開の履歴が公開される。`git fetch origin` のあと、`origin/develop` から作り直したブランチを使う。
+2026-11-19 より前からある作業コピーには、`-Develop` を向いたリモートと、非公開の履歴を持つブランチ（当時の `main`・`develop`・`public` や作業ブランチ）が残っていることがある。それらをこのリポジトリへ push すると、別系統の旧履歴が持ち込まれる。`git fetch origin` のあと、`origin/develop` から作り直したブランチを使う。
 
 ## シェーダーを更新したとき
 
