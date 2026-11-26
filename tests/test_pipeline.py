@@ -471,10 +471,10 @@ def test_final_with_a_shape_issue_is_redrawn_once_and_the_better_one_is_kept():
     assert meta["stages"]["stage5"]["inspection"]["mode04_NumberTales-57_01_retry_01.png"]["skipped"] is True
     assert len(generator.calls) == 3
 
-    # 形状以外の指摘（蛇足など）だけなら、やり直さない。合同の清書もやり直さない
+    # 形状以外の指摘（蛇足など）だけなら、やり直さない。合同の清書も 1 回までやり直す
     plan = shape_pipeline.describe_plan(shape_pipeline.build_plan(shape_pipeline.parse_args(["--badge", "57", "--mode", "4"])))
     joint = shape_pipeline.describe_plan(shape_pipeline.build_plan(shape_pipeline.parse_args(["--joint", "85:0,73:3"])))
-    assert plan["max_generated_images"] == 8 and joint["max_generated_images"] == 9
+    assert plan["max_generated_images"] == 8 and joint["max_generated_images"] == 10
 
 
 def test_requested_scene_objects_are_not_reported_as_additions():
@@ -586,6 +586,36 @@ def test_joint_run_inspects_each_character_then_draws_them_together():
     for bad in (["--joint", "85:0"], ["--joint", "85:0,73:3", "--layout", "sequence"], ["--joint", "85:0,73"]):
         code, _, _ = _run(bad + ["--dry-run"])
         assert code == 2, bad
+
+
+def test_checklist_hidden_numbers_extra_tails_and_joint_final_review():
+    """2026-11-26 の箱化 6 件: 検査が尾の本数しか挙げず、脚の出た 42・隠れているはずの「58」・ハートの 24 が通った。"""
+    empty = {"shape_issues": [], "violations": [], "missing": [], "composition_issues": []}
+    result = {key: [] for key in empty}
+    correction_generator._check_issues({"checks": {"髪": "ok", "脚": "違い: 膝と靴が箱の外に出ている",
+                                                   "描き足し": "違い: ハート", "耳": "見えない"}}, result)
+    assert result == {**empty, "shape_issues": ["脚: 膝と靴が箱の外に出ている"], "violations": ["描き足し: ハート"]}
+    hidden = {"tail_count": 4, "appearance_details": ["Shoulder / NumberMark: left shoulder (hidden, normally not visible)"]}
+    result = {key: [] for key in empty}
+    correction_generator._measured_issues(
+        {"tail_tips": [{}] * 5, "figure_count": 1, "numbers": [{"text": "58", "position": "右側面"}]}, hidden, result)
+    assert result["violations"][0].startswith("番号: 設定では隠れている") and "余分な尾を消して 4 本" in result["missing"][0]
+
+    # 合同の清書も 1 体ずつ照合表で検査し、指摘があれば 1 回やり直す。画風はラフに渡さない
+    generator, vision = _FakeGenerator(), _fake_vision([_OK, _OK, _OK, _OK])
+    vision.measurements = [{"tail_tips": [{}] * 8, "figure_count": 1, "numbers": []}] * 2 + [_COUNTED] * 2
+    vision.final = [{**empty, "checks": {"脚": "違い: 脚が箱の外に出ている"}}, dict(empty), dict(empty), dict(empty)]
+    with tempfile.TemporaryDirectory() as tmp:
+        code, out, _ = _run(["--joint", "85:0,73:3", "--style", "ゆるいちびキャラ風", "--out", tmp, "--skip-canva"],
+                            generate=generator, vision=vision)
+        assert code == 0, out
+        (run_dir,) = Path(tmp).iterdir()
+        meta = json.loads((run_dir / "run_meta.json").read_text(encoding="utf-8"))
+    rough_85, rough_73, final, retry = generator.calls
+    assert "ちびキャラ" not in rough_85["prompt"] + rough_73["prompt"] and "ちびキャラ" in final["prompt"]
+    assert "85(ハッコ): 脚: 脚が箱の外に出ている" in retry["prompt"] and "[照合表]" in vision.seen[-3]["text"]
+    assert meta["status"] == "ok" and meta["stages"]["stage5"]["retries"][0]["kept"].endswith("_retry_01.png")
+    assert set(meta["stages"]["stage5"]["inspection"]["joint_01.png"]) == {"85(ハッコ)", "73(ナトミ)"}
 
 
 def test_joint_run_keeps_same_slug_characters_in_separate_directories():

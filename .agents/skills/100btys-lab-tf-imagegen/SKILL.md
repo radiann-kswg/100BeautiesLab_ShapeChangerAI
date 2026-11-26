@@ -69,7 +69,7 @@ license: CC BY-NC 4.0 (Copyright RadianN_kswg)
 
    1 体では、結果の `final_inspection`（`run_meta.json` の `stages.stage5.inspection`）も見る。清書で入った破綻（番号の重複、部位の数、形状の崩れ）の指摘があれば、完成画像と見比べて依頼者に伝え、描き直すか（改稿）を相談する。自動でやり直すのは、形状・赤入れの未反映や印の残り・尾の本数・番号の重複の指摘が出たときの 1 回だけ（`final_retries` に経過が残る）で、ほかの指摘は直らない。指摘が残った実行は `status` が `ok_with_issues` になり、`issues` と `message` に指摘が出る。
 
-   合同では、結果の `mixing`（`run_meta.json` の `stages.stage5.mixing`）も見る。番号・ラベル・タグが持ち主以外のキャラクターに描かれていた指摘があれば、依頼者に伝える。
+   合同では、結果の `final_inspection`（キャラクターごと）と `mixing`（`run_meta.json` の `stages.stage5.inspection`・`stages.stage5.mixing`）を見る。番号・ラベル・タグが持ち主以外のキャラクターに描かれていた指摘があれば、依頼者に伝える。
 
    完了: 挙げた特徴の 1 つずつについて、残っているか崩れているかを依頼者に報告した。
 
