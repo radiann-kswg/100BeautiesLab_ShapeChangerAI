@@ -255,7 +255,7 @@ GeneratorsAI の Stage 4 は、軽い指摘をラフを起点にした GPT Image
 - 分担: ラフ（Stage 3）・作り直し・清書（Stage 5）は Gemini。Stage 4 の部分修正と、`--quick` での加筆の起点の編集は GPT Image（`OPENAI_IMAGE_MODEL`）。観察と検査は従来どおり `GPT_MODEL`。
 - 既定は、下の比較を受けて同日に `mixed` へ変えた（CLI とコネクタの両方）。Stage 4 の部分修正の分だけ OpenAI の画像生成の費用が増える。Cloud Run には `OPENAI_API_KEY` が渡っているので、配置の設定は変えていない。以前と同じ動きにするには `--provider gemini`（コネクタは `provider: "gemini"`）を指定する。
 - 根拠: ローカルの `outputs/` に残る Stage 4 の記録（8 実行・ラフ 25 枚、すべて `gemini`）を集計した。修正 19 枚・通過 6 枚・作り直し 0 枚。指摘 24 件のうち 19 件が `missing`（大半は尾の先端の本数）で、形状の指摘と違反は合わせて 5 件。Stage 4 の仕事のほとんどが部分修正なので、ここを GPT Image へ回すのが併用の効き目の出る場所になる。
-- 比べるため、`analysis_log.json` の各ラフに修正に使ったモデル（`model`）を残す。修正後のラフは再検査しない（Stage 5 の清書の検査で見る）。
+- 比べるため、`analysis_log.json` の各ラフに修正に使ったモデル（`model`）を残す。修正後のラフは、当初は再検査しなかった（Stage 5 の清書の検査で見ていた）。42b4ed6 から、修正・作り直しの後にもう一度検査し、その結果で並べる（Issue #25 の 3）。
 
 ### 57 の真球での比較（2026-11-25、PC の `develop`、同じ指定で 2 回）
 
