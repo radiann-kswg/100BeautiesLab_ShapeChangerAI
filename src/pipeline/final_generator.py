@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from . import laterality
+from .design_reference import Vision
 from ..canva import generate as canva
 from ..utils.provider import GenerationResult, ProviderError
 
@@ -76,6 +78,8 @@ def generate_finals(
     title: str,
     fallback_to_rough: bool = True,
     review: Review | None = None,
+    editor: Generator | None = None,
+    vision: Vision | None = None,
 ) -> dict[str, Any]:
     """``{"synth", "canva", "all", "notes", "retries"}`` を返す。``all`` が最終的な完成画像。
 
@@ -109,18 +113,39 @@ def generate_finals(
             continue
         entry: dict[str, Any] = {"from": image.name, "reason": issues, "kept": image.name}
         retries.append(entry)
+        sides = any(category == "左右反転" for _, category in original_review.counts)
+        if sides:
+            entry["method"] = "side_edit"
+            retry_generator = editor or generator
+            retry_refs = [rough_reference(image, "部分修正する清書"), *[r for r in references if r.get("official")]]
+            retry_refs[0]["required"] = True
+            roles = "\n".join(f"参照{i}: {ref['role']}" for i, ref in enumerate(retry_refs, 1))
+            retry_prompt = "\n".join([laterality.EDIT, roles, *issues])
+        else:
+            retry_generator = generator
+            retry_refs = [*roughs, *references]
+            findings = dict.fromkeys([*issues, *original_review.details])
+            retry_prompt = RETRY_HEADER + "\n".join(f"- {issue}" for issue in findings) + "\n\n" + header + prompt
         try:
-            redo = generator(
-                RETRY_HEADER + "\n".join(f"- {issue}" for issue in dict.fromkeys([*issues, *original_review.details])) + "\n\n" + header + prompt,
-                references=[*roughs, *references], out_dir=stage_dir,
-                stem=f"{stem}_{index + 1:02d}_retry", aspect=aspect, count=1,
-            ).files[0]
+            candidates = retry_generator(retry_prompt, references=retry_refs, out_dir=stage_dir,
+                                         stem=f"{stem}_{index + 1:02d}_retry", aspect=aspect, count=1).files
+            if not candidates:
+                raise ProviderError("修正候補の画像が返りませんでした。")
+            redo = candidates[0]
         except ProviderError as err:
             entry["error"] = str(err)
             notes.append(f"清書のやり直しに失敗したため、最初の清書を使います（{image.name}）: {err}")
             continue
         entry["to"] = redo.name
-        if review(redo).improves(original_review):
+        candidate_review = review(redo)
+        improved = candidate_review.improves(original_review)
+        if sides:
+            eligible = (improved and original_review.complete and vision is not None
+                        and not any(category == "左右反転" for _, category in candidate_review.counts))
+            comparison = laterality.check_edit(image, redo, issues, vision) if eligible else {"accepted": False}
+            entry["side_edit_check"] = comparison
+            improved = comparison["accepted"]
+        if improved:
             synth[index] = redo
             entry["kept"] = redo.name
         notes.append(f"やり直しの対象の指摘があったため清書をやり直しました（{image.name} → {redo.name}）。"

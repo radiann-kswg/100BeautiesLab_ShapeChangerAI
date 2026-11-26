@@ -52,7 +52,7 @@ def test_inspection_describes_body_relative_sides_only_when_specified():
                  "immutable_constraints": []}
     inspection = "\n".join(correction_generator._identity_lines(character))
     assert "本人の右側" in inspection and "体を画面の右へ向け" not in inspection
-    assert "向きが指定されていない場合" in "\n".join(prompt_builder._keep_block(character))
+    assert "体を画面の右へ向け" not in "\n".join(prompt_builder._keep_block(character))
     character["appearance_details"] = ["bright armband"]
     assert "本人の右側" not in "\n".join(correction_generator._identity_lines(character))
 
@@ -1065,6 +1065,47 @@ def test_canva_finishing_runs_only_with_this_repos_own_token():
             os.environ.pop(key, None)
             if value is not None:
                 os.environ[key] = value
+
+
+def test_side_edit_final_uses_original_and_only_keeps_verified_local_edit():
+    flagged = {**_OK, "violations": ["左右反転: 腕章を画面右から左へ"]}
+    for localized in (True, False):
+        base = _fake_vision([_OK])
+        base.final = [flagged, _OK]
+        painter = _FakeGenerator()
+
+        def inspect(text, images):
+            if "左右の部分修正の比較" in text:
+                assert images[0][1].name.endswith("_01.png") and "_retry_" in images[1][1].name
+                return {"sides_correct": True, "rest_preserved": localized}
+            return base(text, images)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, _ = _run(["--badge=57", "--mode=4", "--rough-count=1", "--skip-canva", "--out", tmp],
+                                generate=painter, vision=inspect)
+            assert code == 0, out
+            (run_dir,) = Path(tmp).iterdir()
+            meta = json.loads((run_dir / "run_meta.json").read_text("utf-8"))
+        retry = meta["stages"]["stage5"]["retries"][0]
+        assert retry["method"] == "side_edit" and ("_retry_" in retry["kept"]) == localized
+        edit = painter.calls[-1]
+        assert edit["references"][0]["path"].name == retry["from"]
+        assert "画面の左" in edit["prompt"] and "腕章" in edit["prompt"]
+
+
+def test_side_edit_rough_keeps_original_on_inconclusive_comparison():
+    base = _fake_vision([{**_OK, "violations": ["左右反転：腕章"]}])
+    def inspect(text, images):
+        if "左右の部分修正の比較" in text:
+            raise ProviderError("判定不能")
+        return base(text, images)
+    with tempfile.TemporaryDirectory() as tmp:
+        code, out, _ = _run(["--badge=57", "--mode=4", "--rough-count=1", "--skip-canva", "--out", tmp],
+                            generate=_FakeGenerator(), vision=inspect)
+        assert code == 0, out
+        (run_dir,) = Path(tmp).iterdir()
+        (entry,) = json.loads((run_dir / "stage4_correct" / "analysis_log.json").read_text("utf-8"))
+        assert entry["action"] == "kept_after_rejected_edit" and not entry["side_edit_check"]["accepted"]
 
 
 if __name__ == "__main__":

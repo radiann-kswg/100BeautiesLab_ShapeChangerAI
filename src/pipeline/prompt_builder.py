@@ -161,24 +161,6 @@ def side_lines(character: dict[str, Any]) -> list[str]:
     ]
 
 
-def _facing_lines(character: dict[str, Any]) -> list[str]:
-    """片側の特徴が見える向きに体を回させる。文で左右を書くだけでは、モデルが選んだ体の向きに負けた
-    （57 の真球で、顔を画面の左へ向けて尾を右奥に流し、手前に来た本人の左腕へ腕章を描いた）。"""
-    details = " ".join(character.get("appearance_details") or [])
-    right, left = details.count("character's Right"), details.count("character's Left")
-    if right == left:
-        return []
-    near, turn, image_side = ("右", "右", "左") if right > left else ("左", "左", "右")
-    return [
-        f"- 場面・構図参照・改稿で向きが指定されていない場合に斜め前から描くなら、体を画面の{turn}へ向け、本人の{near}半身を手前（画面の{image_side}側）に置いて、"
-        f"本人の{near}側の特徴が見えるようにする。",
-        f"If the scene, composition reference and revisions leave orientation open, a three-quarter view toward"
-        f" the image {'right' if turn == '右' else 'left'} is preferred so that the"
-        f" character's own {'right' if near == '右' else 'left'} side is nearest the viewer, on the image"
-        f" {'left' if image_side == '左' else 'right'}, and its one-sided features stay visible.",
-    ]
-
-
 def _keep_block(character: dict[str, Any], spec: dict[str, Any] | None = None) -> list[str]:
     if spec and objects.is_object(spec):
         number_ja, number_en = _number_rule(spec, "物の表面")
@@ -195,7 +177,7 @@ def _keep_block(character: dict[str, Any], spec: dict[str, Any] | None = None) -
             f" their hues. {number_en} Draw each marking once. Keep the ear type, tail type and exact tail count"
             " countable.",
         ]
-        return lines + side_lines(character) + _facing_lines(character) + [f"- {item}" for item in character["immutable_constraints"]]
+        return lines + side_lines(character) + [f"- {item}" for item in character["immutable_constraints"]]
     number_ja, number_en = _number_rule(spec, "形状の表面")
     corefolder = character.get("form") == "corefolder"
     lines = [
@@ -212,7 +194,7 @@ def _keep_block(character: dict[str, Any], spec: dict[str, Any] | None = None) -
         " Duplicate markings are prohibited only within each individual figure in each state or view;"
         " repeat the same marking in other states or views as needed.",
     ]
-    lines += side_lines(character) + _facing_lines(character) + [f"- {item}" for item in character["immutable_constraints"]]
+    lines += side_lines(character) + [f"- {item}" for item in character["immutable_constraints"]]
     return lines
 
 

@@ -100,7 +100,7 @@ def test_check_skips_kept_limbs_and_survives_tripo_failures():
 
 def test_dry_run_explains_that_quick_runs_skip_the_tripo_check():
     code, out, _ = _run(["--badge", "57", "--mode", "4", "--quick", "--tripo-check", "--dry-run"])
-    assert code == 0 and "[INFO] Tripo: --tripo-check は 1 体の 5 段階の実行だけで行います" in out
+    assert code == 0 and "[INFO] Tripo: --quick では Tripo の構造検査を省きます" in out
 
 
 def test_low_balance_skips_model_and_vision():
@@ -115,6 +115,45 @@ def test_low_balance_skips_model_and_vision():
     assert result["skipped"] and "20" in result["error"]
     client.image_to_model.assert_not_awaited()
     vision.assert_not_called()
+
+
+def test_joint_42_58_uses_one_model_and_checks_each_selected_rough():
+    from unittest.mock import patch
+
+    calls, roughs = [], []
+    base = _fake_vision([_OK, _OK])
+
+    def inspect(prompt, images):
+        if "3 枚目は対象1体の採用ラフ" in prompt:
+            roughs.append(images[2][1])
+            if len(roughs) == 1:
+                return {"outside": ["手"], "unclear": False}
+            return {}  # 58を判定できなかった場合も42の結果は残す
+        return base(prompt, images)
+
+    with tempfile.TemporaryDirectory() as tmp, patch.object(structure, "build_3d", _fake_build(calls)):
+        code, out, _ = _run(["--joint=42:0,58:0", "--rough-count=1", "--out", tmp, "--skip-canva"],
+                            generate=_FakeGenerator(), vision=inspect)
+        assert code == 0, out
+        (run_dir,) = Path(tmp).iterdir()
+        report = json.loads((run_dir / "run_meta.json").read_text("utf-8"))["stages"]["stage5"]["structure"]
+        entry = report["joint_01.png"]
+    assert calls == ["joint_01.png"] and len(roughs) == 2
+    assert "char_NumberTales-42_01" in roughs[0].parts and "char_NumberTales-58_02" in roughs[1].parts
+    first, second = entry["members"].values()
+    assert first["outside"] == ["手"] and second["skipped"] and entry["unclear"]
+
+
+def test_joint_with_no_target_limbs_spends_no_credits():
+    from unittest.mock import Mock
+
+    build = Mock()
+    kept = {"limbs": {"arms": "keep", "legs": "keep"}}
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp)
+        report = structure.check_joint(path, [("42", kept, path), ("58", kept, path)], path, Mock(), build)
+    assert report["skipped"] and len(report["members"]) == 2
+    build.assert_not_called()
 
 
 if __name__ == "__main__":

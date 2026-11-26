@@ -74,23 +74,80 @@ def _prompt(spec: dict[str, Any], limbs: dict[str, str]) -> str:
     )
 
 
-def check(image: Path, *, spec: dict[str, Any], out_dir: Path, vision: Vision,
-          build: Build3D | None = None) -> dict[str, Any]:
-    """完成画像 1 枚の構造を確かめる。失敗しても例外にせず、``skipped`` として返す。"""
-    limbs = {limb: choice for limb, choice in (spec.get("limbs") or {}).items()
-             if limb in _LIMB_NAMES and choice in _EXPECT}
-    if not limbs:
-        return {"skipped": True, "error": "収納・非表示の手足が無いので確かめません。"}
+def _limbs(spec: dict[str, Any]) -> dict[str, str]:
+    return {limb: choice for limb, choice in (spec.get("limbs") or {}).items()
+            if limb in _LIMB_NAMES and choice in _EXPECT}
+
+
+def _preview(image: Path, out_dir: Path, build: Build3D | None) -> dict[str, Any]:
     try:
         made = (build or build_3d)(image, out_dir)
     except Exception as err:  # noqa: BLE001 — 構造の確認で完成画像を失わない
         return {"skipped": True, "error": f"Tripo で 3D にできませんでした: {err}"}
     if not made.get("preview"):
         return {"skipped": True, "task_id": made.get("task_id"), "error": "Tripo がプレビュー画像を返しませんでした。"}
+    return {"task_id": made["task_id"], "preview": made["preview"]}
+
+
+def _inspect(prompt: str, images: list[tuple[str, Path]], vision: Vision) -> dict[str, Any]:
     try:
-        answer = vision(_prompt(spec, limbs), [("1 枚目: イラスト", image), ("2 枚目: 3D", made["preview"])])
+        answer = vision(prompt, images)
     except ProviderError as err:
-        return {"skipped": True, "task_id": made["task_id"], "preview": made["preview"].name, "error": str(err)}
-    outside = [str(item) for item in answer.get("outside") or [] if str(item).strip()]
-    return {"skipped": False, "task_id": made["task_id"], "preview": made["preview"].name,
-            "outside": outside, "unclear": bool(answer.get("unclear"))}
+        return {"skipped": True, "error": str(err)}
+    if (not isinstance(answer, dict) or not isinstance(answer.get("unclear"), bool)
+            or not isinstance(answer.get("outside"), list)
+            or not all(isinstance(x, str) and x.strip() for x in answer["outside"])):
+        return {"skipped": True, "error": "部位または判定可否が検査回答にありません。"}
+    return {"skipped": False, "outside": answer["outside"], "unclear": answer["unclear"]}
+
+
+def check(image: Path, *, spec: dict[str, Any], out_dir: Path, vision: Vision,
+          build: Build3D | None = None) -> dict[str, Any]:
+    limbs = _limbs(spec)
+    if not limbs:
+        return {"skipped": True, "error": "収納・非表示の手足が無いので確かめません。"}
+    made = _preview(image, out_dir, build)
+    if made.get("skipped"):
+        return made
+    preview = made["preview"]
+    found = _inspect(_prompt(spec, limbs), [("1 枚目: イラスト", image), ("2 枚目: 3D", preview)], vision)
+    return {"task_id": made["task_id"], "preview": preview.name, **found}
+
+
+def check_joint(image: Path, members: list[tuple[str, dict[str, Any], Path]], out_dir: Path,
+                vision: Vision, build: Build3D | None = None) -> dict[str, Any]:
+    """合同清書を一度だけ3D化し、清書に採用した各ラフを手掛かりに対象を区別する。"""
+    reports = {}
+    targets = []
+    for index, (name, spec, rough) in enumerate(members, 1):
+        key = f"{index}: {name}"
+        limbs = _limbs(spec)
+        if limbs:
+            targets.append((key, spec, limbs, rough))
+        else:
+            reports[key] = {"skipped": True, "error": "収納・非表示の手足が無いので対象外です。"}
+    if not targets:
+        return {"skipped": True, "error": "検査対象の手足がありません。", "members": reports}
+    made = _preview(image, out_dir, build)
+    if made.get("skipped"):
+        for key, _, _, _ in targets:
+            reports[key] = {"skipped": True, "error": made["error"]}
+        return {**made, "members": reports}
+    preview = made["preview"]
+    outside = []
+    unclear = False
+    for key, spec, limbs, rough in targets:
+        prompt = (_prompt(spec, limbs) + "\n1 枚目は合同清書。3 枚目は対象1体の採用ラフ。"
+                  "3 枚目を手掛かりに原画と3Dの同じ1体を対応付け、その体の手足だけを判定する。"
+                  "別の体と融合・欠落・遮蔽して区別できない、または帰属が不明なら unclear=true。"
+                  "無着色の3Dから番号や配色を推定しない。")
+        found = _inspect(prompt, [("1 枚目: 合同清書", image), ("2 枚目: 3D", preview),
+                                  ("3 枚目: 対象1体のラフ", rough)], vision)
+        reports[key] = found
+        outside.extend(f"{key}: {issue}" for issue in found.get("outside", []))
+        unclear = unclear or found["skipped"] or found["unclear"]
+    if all(report["skipped"] for report in reports.values()):
+        return {"skipped": True, "task_id": made["task_id"], "preview": preview.name, "members": reports,
+                "error": "対象を1体も検査できませんでした。"}
+    return {"skipped": False, "task_id": made["task_id"], "preview": preview.name,
+            "members": reports, "outside": outside, "unclear": unclear}
