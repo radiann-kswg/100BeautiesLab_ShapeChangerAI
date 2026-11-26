@@ -46,7 +46,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ..shape import cues as cue_rules
-from ..shape.modes import APPENDAGE_CHOICES, LIMB_CHOICES, build_shape_spec
+from ..shape.modes import APPENDAGE_CHOICES, LIMB_CHOICES, build_shape_spec, from_corefolder
 from ..shape.objects import FACE_CHOICES, PARTS, apply_details, build_object_spec, is_object, parse_parts, shape_label
 from ..shape.vrc_source import MODE_COUNT, ShaderSource, ShapeSourceError, load_shader_source, shapechange_root
 from ..utils import dataset
@@ -643,6 +643,8 @@ def build_plan(args: argparse.Namespace, argv: list[str] | None = None, *,
                     raise ValueError(f"{character['name_ja']}: face は物品化（object）のキャラクターだけに指定できます。")
                 spec = build_shape_spec(int(entry["mode"]), source, height_cm=character["height_cm"], size=args.size,
                                         **limbs)
+                if character["form"] == "corefolder":
+                    from_corefolder(spec)
             apply_details(spec, parts=parse_parts(entry.get("parts")), tail_layout=entry.get("tail_layout") or "",
                           expression=entry.get("expression") or "")
             # 合同の 1 体ずつのラフは場面なしで並べる構図で描くので、構図と検査にも場面を渡さない（場面は清書で使う）

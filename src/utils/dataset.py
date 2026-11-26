@@ -518,6 +518,11 @@ def _palette_lines(data: dict[str, Any], form: str | None,
             continue
         if not _drawn_by_default(color.get("Formation"), form, drawn):
             continue
+        # 上流では衣装の色も Formation が空（両形態共通）。コアフォルダは服を着ないので、衣装の色を渡すと
+        # 人型の服を描く（2026-11-25 の 58 が水色の服を着た箱になった）。
+        # ponytail: 色の名前の「衣装」で判定。上流が衣装の色に Formation: humanoid を付けたら外せる。
+        if form == "corefolder" and "衣装" in str(color.get("ColorName_JP") or ""):
+            continue
         parts = ", ".join(_tail(part).lower() for part in color.get("AppliesTo") or [])
         label = color.get("ColorName_JP") or _tail(color.get("Role"))
         note = color.get("Note_EN") or color.get("Note_JP")
@@ -675,7 +680,22 @@ def collect_reference_images(
     common = preferred.get("common") or {}
     form_refs = (preferred.get("forms") or {}).get(form) or {} if form else {}
     candidates: list[Any] = [form_refs.get(form), form_refs.get("main"), common.get("concept") or common.get("main")]
-    if form != "corefolder":  # コアフォルダ形態は尾の見え方が部位図と異なる
+    concept_role = ""
+    if form == "corefolder":
+        # コアフォルダの絵をすべて先に渡し、人型が大きく写る設定画は最後にする。設定画が先にあると、観察も
+        # 生成も人型の服を写した（2026-11-25 の 42・58）。人型の姿しか無い設定画は渡さない。
+        images = record.get("images") or {}
+        candidates = [*(images.get("corefolder") or []), form_refs.get(form), form_refs.get("main"),
+                      *[art.get("path") for art in images.get("arts") or []
+                        if isinstance(art, dict) and art.get("form") == "corefolder"]]
+        concept = common.get("concept") or common.get("main")
+        if "corefolder" in ((record.get("ai_hints") or {}).get("concept_contains_forms") or []):
+            candidates = [rel for rel in candidates if rel != concept] + [concept]
+            concept_role = ("公式設定画（人型の姿とコアフォルダの姿が並ぶ。コアフォルダの姿だけを見る。"
+                            "人型の服・手足・体型は写さない）")
+        else:
+            candidates = [rel for rel in candidates if rel != concept]
+    else:  # コアフォルダ形態は尾の見え方が部位図と異なる
         candidates += (record.get("images") or {}).get("tails_unit") or []
     candidates.append(common.get("catalog"))
 
@@ -696,7 +716,11 @@ def collect_reference_images(
             group.append({"path": path, "rel": rel, "official": True, "role":
                           f"公式イラスト（ほかのキャラクターも一緒に写る。{display_name(record)} だけを見る）"})
             continue
-        refs.append({"path": path, "rel": rel, "role": _reference_role(rel), "official": True})
+        role = _reference_role(rel)
+        if form == "corefolder":
+            role = concept_role if role == "公式設定画" and concept_role else (
+                "公式イラスト（コアフォルダの姿。変形前の姿）" if role == _DEFAULT_REFERENCE_ROLE else role)
+        refs.append({"path": path, "rel": rel, "role": role, "official": True})
         if len(refs) >= max_images:
             break
     return refs or group[:max_images]

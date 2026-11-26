@@ -220,6 +220,9 @@ def _inspection_prompt(character: dict[str, Any], spec: dict[str, Any], layout: 
         f"「{spec['name_ja']}」へ形状変化した姿として生成されたラフです。{_layout_note(spec, layout)}",
         "[形状の指定]\n" + "\n".join(shape),
         "[キャラクターの識別特徴]\n" + "\n".join(identity),
+        ("[コアフォルダの姿から変形した子]\n- 元の姿は服を着ていない丸い体。人型の服（襟・ボタン・袖・シャツ・ドレス・靴など）や、"
+         "形状に巻き付くベルト・紐が描かれていれば、violations に「人型の服: 〜」として入れる。"
+         "体の配色は公式画像のコアフォルダの姿と照合する。" if character.get("form") == "corefolder" else ""),
         _cue_lines(spec),
         _requested_lines(spec),
         _detail_lines(spec),

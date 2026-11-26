@@ -61,7 +61,10 @@ def observe_design(
         "耳、尾の本数と束の構成、髪型、瞳、衣装の各パーツ、配色、番号や紋章の位置と字形、"
         "左右で異なる要素を観察してください。左右はキャラクター自身の左右で書き、"
         "隠れて見えない部位は推測せず unknowns に入れてください。\n"
-        "下の設定資料が正典です。設定資料と食い違う観察は conflicts だけに入れてください。\n"
+        + ("観察するのはコアフォルダ（丸い球体の体）の姿だけです。設定画に並ぶ人型の姿の服・手足・体型・服の色は"
+           "observations に入れないでください。体の地色と色の違う部分、首や体の飾りを観察してください。\n"
+           if character.get("form") == "corefolder" else "")
+        + "下の設定資料が正典です。設定資料と食い違う観察は conflicts だけに入れてください。\n"
         "JSON の observations / unknowns / conflicts に、日本語の文字列配列で返してください。\n"
         "[設定資料]\n" + json.dumps(_canon(character), ensure_ascii=False)
     )

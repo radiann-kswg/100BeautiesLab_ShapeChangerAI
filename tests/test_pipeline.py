@@ -45,6 +45,17 @@ def test_dry_run_prints_prompt_and_writes_nothing():
         assert expected in out, expected
 
 
+def test_corefolder_prompt_uses_corefolder_references_and_no_humanoid_outfit():
+    # 2026-11-25 の 42・58 は、コアフォルダから変形させても箱が人型の服を着た（設定画と衣装の色に引っ張られた）
+    _, out, _ = _run(["--badge", "58", "--form", "corefolder", "--mode", "0", "--dry-run"])
+    refs = [line for line in out.splitlines() if line.startswith("[INFO]") and "参照" in line]
+    assert "corefolder/58/" in refs[0] and "/concept/" in refs[-1] and "コアフォルダの姿だけを見る" in refs[-1]
+    assert "服を着ておらず" in out and "襟・衣装の前面" not in out and "靴底" not in out
+    assert "#85E6EA" not in out and "stature" not in out       # 人型の服の色と背丈は渡さない
+    _, humanoid, _ = _run(["--badge", "58", "--form", "humanoid", "--mode", "0", "--dry-run"])
+    assert "#85E6EA" in humanoid and "襟・衣装の前面" in humanoid
+
+
 def test_layouts_and_midway_change_the_composition():
     _, single, _ = _run(["--badge", "57", "--mode", "0", "--dry-run"])
     _, sequence, _ = _run(["--badge", "57", "--mode", "0", "--layout", "sequence", "--dry-run"])
