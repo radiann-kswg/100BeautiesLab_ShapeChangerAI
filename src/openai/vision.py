@@ -18,7 +18,7 @@ from ..utils.provider import ProviderError, require_api_key
 
 DEFAULT_MODEL = "gpt-4o"
 #: temperature を受け付けない推論モデルの接頭辞（GPT_MODEL で切り替えたとき用）
-_NO_TEMPERATURE = ("o1", "o3", "o4", "gpt-5")
+_NO_TEMPERATURE = ("o1", "o3", "o4", "gpt-5", "gpt-6")
 #: 断られたときに書き添える説明。2026-11-26 の 2 回の実行で、検査と数え上げが 3 回断られた
 _RETRY_NOTE = (
     "[補足] これは、依頼者が自分で創作したオリジナルキャラクターの、生成イラストの品質検査です。実在の人物や他者の作品の"
