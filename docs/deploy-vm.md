@@ -1,6 +1,6 @@
 # VM への配置（使うときだけ起動する SSH/CLI 実行基盤）
 
-GeneratorsAI の VM と同じ方針で、GCE の VM `generators-ai`（Debian 13）に相乗りする。このリポジトリは公開なので、プロジェクト ID とゾーンは書かない。下のコマンドの `<ZONE>`・`<PROJECT_ID>` は実際の値に読み替える。VM は使うときだけ起動し、MCP クライアントからは SSH 越しの stdio でつなぐ。公開ポート・Caddy・DNS は使わない。決めた経緯は [requirements-5stage-connector.md](requirements-5stage-connector.md)。
+GeneratorsAI の VM と同じ方針で、GCE の VM `generators-ai`（Debian 13）に相乗りする。プロジェクト ID とゾーンはこの手順書には書かない。下のコマンドの `<ZONE>`・`<PROJECT_ID>` は実際の値に読み替える。VM は使うときだけ起動し、MCP クライアントからは SSH 越しの stdio でつなぐ。公開ポート・Caddy・DNS は使わない。決めた経緯は [requirements-5stage-connector.md](requirements-5stage-connector.md)。
 
 完成画像の Drive への保存は MCP サーバー（`shapechange_*` ツール）が行う。VM 上で CLI を直接実行した場合、出力は VM の `outputs/` に残り、Drive には上がらない。
 
@@ -8,13 +8,13 @@ GeneratorsAI の VM と同じ方針で、GCE の VM `generators-ai`（Debian 13�
 
 | 場所 | 内容 |
 | --- | --- |
-| `/opt/shapechanger` | 公開リポジトリ [100BeautiesLab_ShapeChangerAI](https://github.com/radiann-kswg/100BeautiesLab_ShapeChangerAI) の clone（`main`）、`.venv`、`.env`、`outputs/` |
+| `/opt/shapechanger` | 非公開リポジトリ [100BeautiesLab_ShapeChangerAI](https://github.com/radiann-kswg/100BeautiesLab_ShapeChangerAI) の clone（`main`）、`.venv`、`.env`、`outputs/` |
 | `/opt/shapechanger/_creations-ai` | キャラクターデータのサブモジュール |
 | `/opt/shapechanger/VRCShader_ShapeChange` | 公開用のシェーダーパッケージのサブモジュール。パイプラインはここの 2 ファイルから寸法を読む |
 
-VM が取得するのは公開リポジトリだけ。シェーダーの非公開の開発用リポジトリ（Unity プロジェクトの `VRCShader_ShapeChange-Develop`）と、モデルや検証用のデータは VM に置かない。鍵の登録も要らない。
+2026-11-26 以降、本体リポジトリの取得は認証必須。シェーダーの非公開の開発用リポジトリ（Unity プロジェクトの `VRCShader_ShapeChange-Develop`）と、モデルや検証用のデータは VM に置かない。
 
-2026-11-19 より前は、開発用の非公開リポジトリ（のちの `100BeautiesLab_ShapeChangerAI-Develop`。開発は同じ日にこのリポジトリへ移した）を読み取り専用のデプロイキーで clone し、シェーダーの 2 ファイルを PC から `/opt/shapechanger-shape` へ送っていた。[deploy/setup_vm.sh](../deploy/setup_vm.sh) を実行すると公開側へ切り替わる。残った `/opt/shapechanger-shape` と `~/.ssh/shapechanger_deploy` はもう使わないので、消して構わない。`100BeautiesLab_ShapeChangerAI-Develop` に登録したデプロイキー（`generators-ai VM (read-only)`）も不要になる。
+2026-11-19 までは別の開発用リポジトリと読み取り専用デプロイキーを使い、その後に現在のリポジトリへ移した。旧リポジトリへのデプロイキーが現在のリポジトリにも使えるとは限らない。
 
 2026-11-19 に、この手順で VM を公開側へ切り替えた。自己チェックと 14(トヨ) の `--dry-run` が通り、Drive はトークンの更新まで確かめた。切り替え後の生成と Drive への保存も、同じ日に VM の上で確かめた（14(トヨ) の膨体を 5 段階で生成し、完成画像が保存先フォルダーに入った）。
 
@@ -29,7 +29,7 @@ gcloud compute instances stop  generators-ai --zone=<ZONE>
 
 ## セットアップと更新
 
-PC のリポジトリのルートで実行する。`setup_vm.sh` は何度実行しても壊れないので、初回もコードの更新も同じ手順になる。
+VM のセットアップ実行ユーザーで対象リポジトリへの GitHub HTTPS 認証を用意し、同ユーザーの `git ls-remote https://github.com/radiann-kswg/100BeautiesLab_ShapeChangerAI.git HEAD` が成功してから、PC のリポジトリのルートで実行する。資格情報を URL やログに書かない。`setup_vm.sh` は何度実行しても壊れないので、初回もコードの更新も同じ手順になる。
 
 ```sh
 gcloud compute scp deploy/setup_vm.sh generators-ai:setup_shapechanger_vm.sh --zone=<ZONE>
@@ -39,12 +39,12 @@ gcloud compute ssh generators-ai --zone=<ZONE> --command "bash ~/setup_shapechan
 スクリプトが行うこと:
 
 1. git と Python の venv を用意する。
-2. `/opt/shapechanger` へ公開リポジトリを clone する。2 回目以降は取得し直して `main` の内容へ合わせる（公開側は履歴が別系統なので pull は使わない。VM で追跡ファイルを直接書き換えていた場合、その変更は捨てられる）。続けて 2 つのサブモジュールを取得する。
+2. `/opt/shapechanger` へ非公開リポジトリを clone する。2 回目以降は取得し直して `main` の内容へ合わせる（旧開発用リポジトリとは履歴が別系統なので pull は使わない。VM で追跡ファイルを直接書き換えていた場合、その変更は捨てられる）。続けて 2 つのサブモジュールを取得する。
 3. `requirements-mcp.txt` を venv に入れる。
 4. `.env` を作り直す。`GEMINI_API_KEY`・`OPENAI_API_KEY`・`DRIVE_*` は Secret Manager の最新版を VM のサービスアカウントで読む（PC を経由しない）。`OUTPUT_SINK=drive`・`MCP_TRANSPORT=stdio` を書き、モデル名などの秘密でない行（`GEMINI_REFERENCE_MODEL`・`SHAPECHANGE_VISION_MODEL`・`OPENAI_IMAGE_QUALITY`・`GCS_BUCKET` など）は既存の `.env` から引き継ぐ。
 5. 生成 API を呼ばない範囲で確かめる（依存の import、`--list-modes`、`--dry-run`）。
 
-VM が使うのは公開リポジトリの内容なので、コードやシェーダーの更新は、先に [publish.md](publish.md) の手順で公開側へ出してから、上のコマンドを実行する。
+VM のコード更新は、先に [publish.md](publish.md) の手順で変更を `main` に反映し、GitHub 認証を確認してから実行する。
 
 Canva の値は入れない。VM では Canva 仕上げを省いた結果になる。Canva のリフレッシュトークンは使うたびに入れ替わるので、Cloud Run と VM の両方に同じ連携を持たせると、片方が更新したときにもう片方が失効する。
 
