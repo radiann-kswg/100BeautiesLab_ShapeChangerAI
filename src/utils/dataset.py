@@ -624,6 +624,21 @@ def _race_text(value: Any) -> str | None:
     return str(value) if value else None
 
 
+def _category_paths(entries: Any) -> list[str]:
+    """``images.<種別>`` の画像パスを返す（参考用 ``reference_only`` は除く）。
+
+    2026-11-26 (CreationsDB#75): 上流は ``Images_Appearance`` を ``images.*`` の全種別へ投影し、
+    対応表にある画像は文字列から ``{path, form, ..., characters}`` へ広がる。種別ごとの形式を固定しない。
+    """
+    paths: list[str] = []
+    for entry in entries or []:
+        if isinstance(entry, dict):
+            entry = None if entry.get("reference_only") else entry.get("path")
+        if isinstance(entry, str) and entry:
+            paths.append(entry)
+    return paths
+
+
 def _image_paths(node: Any) -> Iterator[str]:
     if isinstance(node, str):
         if node.startswith("data/"):
@@ -700,7 +715,7 @@ def collect_reference_images(
         # コアフォルダの絵をすべて先に渡し、人型が大きく写る設定画は最後にする。設定画が先にあると、観察も
         # 生成も人型の服を写した（2026-11-25 の 42・58）。人型の姿しか無い設定画は渡さない。
         images = record.get("images") or {}
-        candidates = [*(images.get("corefolder") or []), form_refs.get(form), form_refs.get("main"),
+        candidates = [*_category_paths(images.get("corefolder")), form_refs.get(form), form_refs.get("main"),
                       *[art.get("path") for art in images.get("arts") or []
                         if isinstance(art, dict) and art.get("form") == "corefolder"]]
         concept = common.get("concept") or common.get("main")
@@ -711,7 +726,7 @@ def collect_reference_images(
         else:
             candidates = [rel for rel in candidates if rel != concept]
     else:  # コアフォルダ形態は尾の見え方が部位図と異なる
-        candidates += (record.get("images") or {}).get("tails_unit") or []
+        candidates += _category_paths((record.get("images") or {}).get("tails_unit"))
     candidates.append(common.get("catalog"))
     state_rels = _hint_reference_images(record, state) if state else []
     candidates = state_rels + candidates    # 選んだ状態の姿を描いた画像を先に渡す
