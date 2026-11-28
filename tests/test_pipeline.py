@@ -92,6 +92,30 @@ def test_named_state_uses_its_own_reference_and_observes_only_that_state():
     assert "観察するのは状態 beforeChange の姿" in seen[0] and "afterChanged" in seen[0]
 
 
+def test_named_state_drops_references_drawn_only_for_another_state():
+    # #33: 獣化を選ぶと、共通の枠（common.main）にある通常絵 A も参照と観察に渡っていた
+    kamitsu = dataset.find_character(badge="SAR-EZ6")
+    for state, name in (("normal", "art_imgSAR-EZ6-A.png"), ("beasted", "art_imgSAR-EZ6-B.png")):
+        refs = dataset.collect_reference_images(kamitsu, None, state=state)
+        assert [ref["path"].name for ref in refs] == [name], (state, refs)
+        observed: list[str] = []
+
+        def vision(prompt, images):
+            observed.extend(Path(path).name for _, path in images)
+            return {"observations": ["白い髪"], "unknowns": [], "conflicts": []}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            design_reference.observe_design(dataset.summarize_character(kamitsu, state=state), refs, Path(tmp),
+                                            vision=vision)
+        assert observed == [name], (state, observed)
+    # 状態の印（form）が無い画像は、共通の設定画として残す
+    shared = {**kamitsu, "images": {"new_year": [
+        {**entry, "form": None} if entry["path"].endswith("EZ6-A.png") else entry
+        for entry in kamitsu["images"]["new_year"]]}}
+    assert [ref["path"].name for ref in dataset.collect_reference_images(shared, None, state="beasted")] == [
+        "art_imgSAR-EZ6-B.png", "art_imgSAR-EZ6-A.png"]
+
+
 def test_layouts_and_midway_change_the_composition():
     _, single, _ = _run(["--badge", "57", "--mode", "0", "--dry-run"])
     _, sequence, _ = _run(["--badge", "57", "--mode", "0", "--layout", "sequence", "--dry-run"])
