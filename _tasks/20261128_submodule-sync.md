@@ -127,3 +127,36 @@ aa4bbe6 参考資料更新(ナンバーテールズ)
 - 実施した変更: 最適化不要（gitlink の追従とこのログのみ）。`ponytail-review` で `src/utils/dataset.py` の DB 読み取り部を点検し、削れる箇所は無いと判断した（バッジ宣言の `codeFrom`・`whenMissing`・`prefix`、`Height_cm`・`RaceType` の配列、画像種別の文字列と辞書の両形式は、どれも現行データに実例がある）。
 - テスト結果: 課金 API キーを空にして `tests/test_*.py` を 1 ファイルずつ `.venv` の Python でスクリプト実行（`OUTPUT_SINK=local`）→ 15 ファイル 175 件すべて成功。`.venv` に pytest が無いため `pytest` では実行していない。
 - ドライラン（生成なし・課金なし）: `--badge NTS-0 --mode 4`、`--badge 00 --mode 0`、`--joint 0:4,00:0`、`--badge 57 --mode 4`、`--badge 80 --mode 4`、`--badge 333 --mode 4`（humanoid / corefolder）、`--badge 777 --mode 5`、`--badge 000 --mode 4 --form corefolder`、`--badge SCG-N --mode 4` はプロンプトと参照画像の一覧まで出力。`--badge 0 --form corefolder` は「形態 'corefolder' のデータがありません」、`--badge any`・`--badge %` は AI 利用不可の理由を出して終了コード 2。実生成と Cloud Run の稼働版は未検証。
+
+---
+
+## 追加同期 2 (_creations-ai 0deec4f..f14a6fb)
+
+上流の対応完了を受けて、同日にもう一度同期し、最終確認をした。
+
+### 判定表
+
+| サブモジュール | 追跡先 | 旧 | 新 | 判定 |
+|---|---|---|---|---|
+| `_creations-ai` | origin/master | 0deec4f | f14a6fb | UPDATED |
+| `_creations-ai/creations-db`（ネスト） | CreationsAI の記録に追従 | 92e9753 | 70c4159 | UPDATED |
+
+### 取り込み範囲
+
+```
+f14a6fb chore: sync ai-dataset (creations-db@70c4159b) — ai_training allowed: 187 [skip ci]
+```
+
+```
+70c4159b docs(wip): 人間 DB 分離の addon 取り込みログを .completed へ退避
+7db27b53 docs(wip): 人間 DB 分離の addon 取り込みログへ本番反映と関連 Issue の結果を追記
+```
+
+### 最適化メモ
+
+- 差分把握: CreationsDB は作業ログ（`_work_in_progress/`）の整理だけで、`data/` の変更なし。CreationsAI は ai-dataset の生成時刻とコミット記録だけが変わった（18 ファイル、20 行）。
+- 影響判定: manifest を 0deec4f と f14a6fb でレコード単位に突き合わせ、レコード 1567 件・許可 187 件とも同じで、追加・削除・内容の変更は 0 件。
+- 実施した変更: 最適化不要（gitlink の追従とこのログのみ）。
+- 同日の別コミット: Issue #33（獣化を選ぶと通常絵も参照と観察に渡る）を `11adb69` で修正した。状態を名前で選んだときは、`images` の項目に別の状態の印（`form`）が付いた画像を候補から外す。
+- テスト結果（最終確認）: 課金 API キーを空にして `tests/test_*.py` を 1 ファイルずつスクリプト実行 → 15 ファイル 176 件すべて成功（#33 のテスト 1 件を含む）。
+- ドライラン（生成なし・課金なし）: `NTS-0`・`00`・合同 `0:4,00:0`・57・`000`（corefolder）は前回と同じ参照画像。`SAR-EZ6` は指定なしと `--state normal` で A だけ、`--state beasted` で B だけ。`SCG-E --state afterChanged` は設定画 1 枚。`--badge any` は AI 利用不可で終了コード 2。実生成と Cloud Run の稼働版は未検証。

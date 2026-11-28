@@ -730,6 +730,13 @@ def collect_reference_images(
     candidates.append(common.get("catalog"))
     state_rels = _hint_reference_images(record, state) if state else []
     candidates = state_rels + candidates    # 選んだ状態の姿を描いた画像を先に渡す
+    if state:
+        # 別の状態だけを描いた画像は、共通の枠に入っていても渡さない（#33。巳刻カミツの獣化に通常絵が混ざった）。
+        # 状態の印（form）が無い画像は、共通の設定画や複数の状態を描いた資料なので残す。
+        other_state = {entry.get("path") for entries in (record.get("images") or {}).values()
+                       if isinstance(entries, list) for entry in entries
+                       if isinstance(entry, dict) and entry.get("form") not in (None, state, *FORMS)}
+        candidates = [rel for rel in candidates if rel not in other_state]
     if not state and not form:
         # 代表画像（preferred_reference_images）が無い作品の予備。既定の状態と共通の枠に上流が置いた画像を使う。
         # 形態のある NumberTales は使わない（共通の枠は人型の設定画で、コアフォルダの参照から外したもの）。
