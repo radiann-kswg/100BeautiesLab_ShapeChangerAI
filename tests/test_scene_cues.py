@@ -20,6 +20,10 @@ from src.mcp_server import tools  # noqa: E402
 from src.pipeline import correction_generator, shape_pipeline  # noqa: E402
 from src.shape import cues  # noqa: E402
 from src.shape.objects import build_object_spec  # noqa: E402
+from src.utils import content_policy  # noqa: E402
+
+# ガイドラインの禁止事項（生成前の判定など）は tests/test_content_policy.py で確かめる。ここでは上流に宣言が無い版として流す
+content_policy.load = lambda: None
 from test_pipeline import _OK, _FakeGenerator, _fake_vision, _run  # noqa: E402
 
 CARDS = "机の上に崩れたトランプの山。その中の 1 枚として混ざっている"

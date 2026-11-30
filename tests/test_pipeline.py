@@ -23,6 +23,10 @@ from src.pipeline import correction_generator, design_reference, prompt_builder,
 from src.utils import dataset  # noqa: E402
 from src.shape.vrc_source import shapechange_root  # noqa: E402
 from src.utils.provider import GenerationResult, ProviderError  # noqa: E402
+from src.utils import content_policy  # noqa: E402
+
+# ガイドラインの禁止事項（生成前の判定など）は tests/test_content_policy.py で確かめる。ここでは上流に宣言が無い版として流す
+content_policy.load = lambda: None
 
 _PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 _JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 32

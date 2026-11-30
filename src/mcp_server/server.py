@@ -135,6 +135,15 @@ _EXPRESSION = ("表情の指定（例: 困り眉でおちょくりながら甘�
 _TAIL_LAYOUT = "尾の配置（例: 背もたれの左右から 3 本ずつ）。プロンプトと検査の両方に渡る"
 
 
+_PERMITS = ("原著作者のガイドラインで「許可が必要」な項目のうち、原著作者の許可を得たもの（項目名。dry_run の "
+            "subjects[].content_restrictions.restricted に一覧）。利用者が許可を得たと明言した項目だけを入れ、推測で入れない。"
+            "禁止（prohibited）の項目は外せない")
+
+
+def _permits_field() -> Any:
+    return Field(default_factory=list, max_length=20, description=_PERMITS)
+
+
 def _images_field() -> Any:
     return Field(default_factory=list, max_length=7,
                  description="入力画像。キャラクターの外見は公式画像と設定資料が優先される")
@@ -142,6 +151,7 @@ def _images_field() -> Any:
 
 class _Common(_Base):
     images: list[InputImage] = _images_field()
+    permits: list[str] = _permits_field()
     dry_run: bool = Field(False, description=_DRY_RUN)
     scene: str = Field("", max_length=600, description="場面・背景の指定")
     style: str = Field("", max_length=300, description="画風の指定（既定は公式画像に合わせる）")
@@ -251,6 +261,7 @@ class GenerateFromNaturalInput(_Base):
     provider: Provider = Field("mixed", description=_PROVIDER)
     skip_canva: bool = False
     tripo_check: bool = Field(True, description=_TRIPO_CHECK)
+    permits: list[str] = _permits_field()
     dry_run: bool = Field(False, description="true にすると画像を生成せず、依頼文の読み取り結果とプロンプトを返す"
                                              "（依頼文の読み取りには OpenAI の API を使う）")
 
@@ -276,6 +287,7 @@ class IterateInput(_Base):
     revisions: list[str] = Field(default_factory=list, description="前回から変える点。赤入れ画像（role: markup）か、"
                                                                    "下の描き方の指定の上書きだけで直す場合は省ける")
     images: list[InputImage] = _images_field()
+    permits: list[str] = Field(default_factory=list, max_length=20, description=_PERMITS + "。前回の指定に足す")
     quick: bool = Field(False, description="true にすると、起点の画像の編集 1 回だけで仕上げる（観察・検査・Canva を省き、完成画像は 1 枚）")
     dry_run: bool = Field(False, description=_DRY_RUN + "。上書きした指定は overrides に「前回 → 今回」で出る")
     count: Optional[int] = Field(None, ge=1, le=4)
@@ -399,7 +411,8 @@ async def shapechange_iterate(params: IterateInput) -> str:
     if not (params.revisions or changes or subject_changes or any(image.role == "markup" for image in params.images)):
         return _json({"status": "error", "message": "revisions（変える点）、赤入れ画像（images の role: markup）、"
                                                      "描き方の指定の上書きのどれかを指定してください。"})
-    overrides = {"images": [image.model_dump() for image in params.images], "quick": params.quick,
+    overrides = {"images": [image.model_dump() for image in params.images], "permits": params.permits,
+                 "quick": params.quick,
                  "count": params.count or (1 if params.quick else None), "skip_canva": params.skip_canva,
                  "tripo_check": params.tripo_check}
     try:

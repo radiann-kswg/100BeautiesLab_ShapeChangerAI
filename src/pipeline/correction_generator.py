@@ -36,6 +36,7 @@ from typing import Any, Callable
 from ..shape import cues as cue_rules
 from ..shape import objects
 from ..shape.modes import appendage_text, is_sheet, limb_text
+from ..utils import content_policy
 from ..utils.provider import GenerationResult, ProviderError
 from . import laterality
 from .design_reference import Vision, observation_block
@@ -227,6 +228,7 @@ def _object_inspection_prompt(character: dict[str, Any], spec: dict[str, Any], d
         + ("\n- 「赤入れ」の画像は公式画像ではなく、加筆の起点の絵に赤い印で修正の指示を描き込んだもの。"
            "印が指す場所が指示のとおりに直っていなければ「赤入れ未反映: 〜」、赤い印や指示の文字がラフに"
            "残っていれば「赤入れの印: 〜」として composition_issues に入れる。" if has_markup else ""),
+        content_policy.inspection_line(character.get("content_restrictions")),
         "次の JSON だけを返してください（各配列は日本語の短い文。問題が無ければ空配列）:\n"
         '{"shape_issues": [], "violations": [], "missing": [], "composition_issues": []}',
     ]
@@ -302,6 +304,7 @@ def _inspection_prompt(character: dict[str, Any], spec: dict[str, Any], layout: 
         + ("\n- 最後の 1 枚（赤入れ）は公式画像ではなく、加筆の起点の絵に赤い印で修正の指示を描き込んだもの。"
            "印が指す場所が指示のとおりに直っていなければ「赤入れ未反映: 〜」、赤い印や指示の文字がラフに"
            "残っていれば「赤入れの印: 〜」として composition_issues に入れる。" if has_markup else ""),
+        content_policy.inspection_line(character.get("content_restrictions")),
         "次の JSON だけを返してください（各配列は日本語の短い文。問題が無ければ空配列）:\n"
         '{"shape_issues": [], "violations": [], "missing": [], "composition_issues": []}',
     ]
@@ -395,7 +398,7 @@ _RETRY_PREFIXES = {
     "composition_issues": ("赤入れ未反映", "赤入れの印"),
     # 尾の本数の指摘は _pop_tail_counts が tail_counts へ移すので、ここに残る「尾」は配置などの指摘だけ
     "missing": ("尾", "番号", "重複", "配色"),
-    "violations": ("番号", "重複", "配色", *laterality.PREFIXES),
+    "violations": ("番号", "重複", "配色", "禁止事項", *laterality.PREFIXES),
 }
 
 

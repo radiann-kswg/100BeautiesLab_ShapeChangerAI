@@ -15,6 +15,10 @@ for path in (_ROOT, Path(__file__).resolve().parent):
         sys.path.insert(0, str(path))
 
 from src.tripo import structure  # noqa: E402
+from src.utils import content_policy  # noqa: E402
+
+# ガイドラインの禁止事項（生成前の判定など）は tests/test_content_policy.py で確かめる。ここでは上流に宣言が無い版として流す
+content_policy.load = lambda: None
 from test_pipeline import _OK, _FakeGenerator, _fake_vision, _run  # noqa: E402
 
 _SPHERE = {"name_ja": "真球", "limbs": {"arms": "fold", "legs": "fold"}}

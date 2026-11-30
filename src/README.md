@@ -10,6 +10,7 @@
 | 参照画像 | `_creations-ai/creations-db/data/` | 対象キャラクター本人の公式イラスト・設定画・尾の部位図・デザイン表（最大 4 枚）。ほかのキャラクターも一緒に写るイラスト（2 件以上のレコードが参照する絵）は、本人だけの画像があれば使わない |
 | 形状の寸法 | `VRCShader_ShapeChange/`（公開用のシェーダーパッケージ）の `ShapeChange.hlsl` と `ShapeChangeProperties.lilblock` | 16 形状の完成寸法（変形前の身長を 1 とした比）、厚み、顔の比率、四肢と付属物の既定 |
 | 形状の記述 | [`shape/mode_descriptions.json`](shape/mode_descriptions.json) | 輪郭・顔の位置・面と衣装の割り当て・途中の姿（2D 作画向けの言葉） |
+| 内容面の制限 | `_creations-ai/ai-dataset/policy.json` の `content_policy` | 原著作者のガイドラインの違反行為と、作品ごとの禁止・要許可・注釈で条件が決まる項目（下の「ガイドラインの禁止事項」） |
 
 寸法はこのリポジトリへ写さず、実行のたびにシェーダーから読む。シェーダーの記述が変わって読めなくなった場合は、古い値で続けずエラーで止まる。読むのはこの 2 ファイルだけ。
 
@@ -26,6 +27,24 @@
 権利上 AI に渡さない画像（`_AI_EXCLUDED_IMAGE_STEMS`）は、同じ時点でレコードの画像一覧から外す。いまの対象は、NumberTales 61 のアイドル衣装（衣装デザインが第三者によるもの）を描いた 3 枚。上流で衣装・画像の単位の指定ができるようになるまでの、このリポジトリ側の除外。
 
 作品メタの共通色（獣爾騎兵の制服共通色 `$EnumDef_CommonColor`）は manifest に無く、どのキャラクターが使うかの記録も無いため、配色へ足さない。別作品のレコードからの外見の継承（豹変系女子の N が NumberTales の 0 を参照する設定）も manifest に展開されないため、要約には入らない。
+
+## ガイドラインの禁止事項
+
+CreationsAI の `policy.json` に `content_policy`（原著作者の二次創作ガイドラインの「違反行為」と「OK/NG リスト」の機械可読版）があれば、キャラクターの作品について次の 4 か所で使う。線引きは上流の宣言をそのまま使い、このリポジトリでは持たない。`content_policy` が無い版では何もしない（`ai_training` の判定とは別）。
+
+| 使う場所 | 内容 |
+| --- | --- |
+| 生成前の判定 | 依頼の内容（形状・物・状態・衣装・場面・追加の指定・表情・改稿の変更点・入力画像の説明）が制限に当たるかを、生成の前に LLM へ 1 回判定させる。当たれば生成せずに終了コード 2（コネクタはジョブの失敗）で止め、実行フォルダーも作らない。判定できなかったときも、許可として扱わずに止める |
+| プロンプト | `[表現の約束]` に、全作品共通の違反行為と、その作品で描かない表現の一覧を足す |
+| 検査 | Stage 4・5 の検査で、描かない表現に当たる描写を `禁止事項: 〜` として指摘させ、清書のやり直しの理由にする |
+| 記録 | `run_meta.json` の `subjects[].content_restrictions` と `content_screening` |
+
+項目の扱いは、禁止（`prohibited`）は常に描かない。許可が必要（`permit_required`）と、段階の記載が無く注釈で条件が決まる項目（`see_notes`）は、既定では禁止と同じに扱う。原著作者の許可を得た項目だけ、`--permit 項目名`（日本語か英語の項目名。繰り返して指定。コネクタは `permits`）で外す。禁止の項目や、その作品に無い項目を指定するとエラーになる。外した項目は `content_screening.permitted` に残る。作品ごとの一覧は `--dry-run`（コネクタは `dry_run` の `subjects[].content_restrictions`）に出る。
+
+```sh
+# 運命線狐の記録の衣装変更は「許可が必要」。原著作者の許可を得ていれば項目名で外す
+python -m src.pipeline.shape_pipeline --badge <バッジ> --work DestinyFoxRecords --mode 4 --costume "浴衣" --permit "衣装／髪型などの変更" --dry-run
+```
 
 ## 5 段階
 
@@ -264,6 +283,7 @@ PowerShell で `python` が Microsoft Store のエイリアスに当たって起
 | `--ref` | 追加の参照画像。`references/` か `outputs/` の中のファイルに限る |
 | `--images` | 役割を付けた入力画像（上の「入力画像」）。JSON の配列か、それを書いた `.json` ファイル |
 | `--no-refs` | 公式画像を添付しない（Stage 2 の観察もできなくなる） |
+| `--permit` | 原著作者のガイドラインで「許可が必要」な項目のうち、許可を得たもの（上の「ガイドラインの禁止事項」） |
 | `--iterate-from` / `--revisions` | 改稿の起点（実行フォルダー名か `outputs/` の中の画像）と、変える点（`;` 区切り） |
 | `--provider` | 画像モデルの提供元。`mixed`（既定）/ `gemini` / `openai`。`mixed` は GeneratorsAI の分担にそろえ、ラフ・作り直し・清書は Gemini、Stage 4 の部分修正と加筆の起点の編集（`--quick` の改稿）は GPT Image。GPT Image が失敗したら Gemini で直す。Stage 4 の `analysis_log.json` には、修正に使ったモデルを `model` として残す |
 | `--count` / `--rough-count` | 完成画像の枚数（1〜4）/ ラフの枚数（1〜5） |
@@ -397,6 +417,7 @@ python -m src.shape.vm_bundle outputs/vm-shape-data
 | `shape/cues.py` | 構図（`showcase` / `scene`）と、見分ける手がかりの語・既定 |
 | `shape/vm_bundle.py` | Cloud Run のイメージへ渡すシェーダー 2 ファイルの書き出し |
 | `utils/dataset.py` | manifest の読み込み、AI 利用ゲート、キャラクター検索、参照画像の選定 |
+| `utils/content_policy.py` | ガイドラインの禁止事項（`policy.json` の `content_policy`）の作品ごとの引き当て・プロンプトと検査の行・生成前の判定 |
 | `gemini/generate.py` / `openai/generate.py` / `openai/vision.py` / `canva/generate.py` | 外部 API の呼び出し |
 | `tools/refresh_canva_token.py` | Canva の連携のトークンの取得・更新と、Secret Manager への登録 |
 | `mcp_server/` | MCP サーバー。`tools.py` が中身、`server.py` が MCP への登録。`jobs.py` / `auth.py` / `output_sink.py` は GeneratorsAI から移したもの。`state_store.py` は、サインインの状態とジョブの記録を GCS にも置いて、インスタンスが入れ替わっても残す |

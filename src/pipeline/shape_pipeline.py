@@ -49,7 +49,7 @@ from ..shape import cues as cue_rules
 from ..shape.modes import APPENDAGE_CHOICES, LIMB_CHOICES, build_shape_spec, from_corefolder
 from ..shape.objects import FACE_CHOICES, PARTS, apply_details, build_object_spec, is_object, parse_parts, shape_label
 from ..shape.vrc_source import MODE_COUNT, ShaderSource, ShapeSourceError, load_shader_source, shapechange_root
-from ..utils import dataset
+from ..utils import content_policy, dataset
 from ..utils.paths import build_run_dir, default_output_base, git_commit, project_root, references_dir
 from ..utils.provider import GenerationResult, ProviderError
 from ..utils.run_log import finalize_run_logs, initialize_run_logs
@@ -279,6 +279,9 @@ def build_parser() -> argparse.ArgumentParser:
                               "役割 object（物品化の変形先の参考）に限り、出所 cc0 / public_domain も使える"
                               "（source_url と license が必要）")
     picture.add_argument("--no-refs", action="store_true", help="公式画像を参照に添付しない")
+    picture.add_argument("--permit", action="append", default=[], metavar="項目",
+                         help="原著作者のガイドラインで「許可が必要」な項目のうち、原著作者の許可を得たもの（項目名。"
+                              "繰り返して指定）。生成前の判定とプロンプトの禁止事項から外す。禁止の項目は外せない")
 
     run = parser.add_argument_group("実行")
     run.add_argument("--provider", choices=PROVIDERS, default="mixed")
@@ -644,10 +647,13 @@ def build_plan(args: argparse.Namespace, argv: list[str] | None = None, *,
             targets = [(dataset.find_character(badge=args.badge, name=args.name, work_key=args.work), entries[0])]
 
         subjects: list[Subject] = []
+        policy = content_policy.load()
+        content_policy.check_permits(args.permit, [record["work_key"] for record, _ in targets], policy)
         for number, (record, entry) in enumerate(targets, start=1):
             character = dataset.summarize_character(record, _subject_form(record, entry, args.form, joint),
                                                     state=entry.get("state") or "",
                                                     costume=args.costume)
+            character["content_restrictions"] = content_policy.for_work(record["work_key"], args.permit, policy)
             if args.height_cm and not joint:
                 character.update(height_cm=args.height_cm, height_note="実行時の指定")
             limbs = {key: entry.get(key) or getattr(args, key) for key in ("arms", "legs", "appendages")}
@@ -712,6 +718,7 @@ def _subject_meta(subject: Subject) -> dict[str, Any]:
                       ("name_ja", "name_en", "work_key", "db_key", "identity", "form", "height_cm", "height_note",
                        "state", "state_note", "costume", "costume_note")},
         "ai_training_gate": subject.gate,
+        "content_restrictions": subject.character.get("content_restrictions"),
         "shape": {
             "kind": spec.get("kind", "mode"), "label": shape_label(spec),
             "mode": spec["mode"], "key": spec["key"], "name_ja": spec["name_ja"], "size": spec["size"],
@@ -723,6 +730,54 @@ def _subject_meta(subject: Subject) -> dict[str, Any]:
         },
         "reference_images": [{"path": ref["rel"], "role": ref["role"]} for ref in subject.references],
     }
+
+
+def _request_lines(plan: Plan) -> list[str]:
+    """ガイドラインの判定に渡す、依頼の内容（何を描かせるか）の一覧。"""
+    args, lines = plan.args, []
+    for subject in plan.subjects:
+        character, spec = subject.character, subject.spec
+        name = character["name_ja"]
+        lines.append(f"{name}（{character['work_key']}）: {shape_label(spec)}")
+        parts = "、".join(f"{key}={value}" for key, value in (spec.get("parts") or {}).items())
+        for label, value in (("変形前の状態", character["state"] or character["state_note"]),
+                             ("衣装", character["costume"] or character["costume_note"]), ("部位の割り当て", parts),
+                             ("表情", spec.get("expression")), ("尾の配置", spec.get("tail_layout"))):
+            if value:
+                lines.append(f"{name} の{label}: {value}")
+    for label, value in (("場面", args.scene), ("追加の指定", args.extra), ("画風", args.style),
+                         ("手がかりの補足", args.cue_note)):
+        if value:
+            lines.append(f"{label}: {value}")
+    lines += [f"前回からの変更点: {item}" for item in plan.revisions]
+    lines += [f"入力画像の説明: {image['note']}" for image in plan.images if image.get("note")]
+    return lines
+
+
+def screen_content(plan: Plan, vision: Vision) -> dict[str, Any] | None:
+    """生成の前に、依頼の内容が原著作者のガイドラインの禁止事項に当たらないかを判定する。
+
+    当たる、または判定できなければ PipelineInputError（判定できないものを許可として扱わない）。
+    上流に宣言が無い版では何もしない。
+    """
+    restrictions = list({subject.character["content_restrictions"]["work_key"]: subject.character["content_restrictions"]
+                         for subject in plan.subjects if subject.character.get("content_restrictions")}.values())
+    if not restrictions:
+        return None
+    requests = _request_lines(plan)
+    try:
+        hits = content_policy.screen(requests, restrictions, vision)
+    except (ProviderError, ValueError) as err:
+        raise PipelineInputError(f"原著作者のガイドラインに当たるかを判定できなかったため、生成しません: {err}") from err
+    if hits:
+        permit = any(item["kind"] != "prohibited" for restriction in restrictions for item in restriction["restricted"])
+        raise PipelineInputError(
+            "原著作者のガイドラインに当たるため、生成しません: "
+            + " / ".join(f"{hit['item']}（{hit['reason']}）" for hit in hits)
+            + ("。「許可が必要」の項目で原著作者の許可を得ている場合は、--permit（コネクタは permits）に項目名を指定してください。"
+               if permit else ""))
+    return {"requests": requests, "hits": [],
+            "permitted": sorted({name for restriction in restrictions for name in restriction["permitted"]})}
 
 
 def execute(
@@ -746,6 +801,7 @@ def execute(
     else:
         vision_model = "injected"
 
+    screening = screen_content(plan, vision)
     run_dir = build_run_dir(args.provider, plan.run_label, plan.output_base)
     first = plan.subjects[0]
     stem = first.slug if not plan.joint else "joint"
@@ -773,6 +829,7 @@ def execute(
         "shared_reference_images": [{"path": ref["rel"], "role": ref["role"]} for ref in plan.shared_references],
         "input_images": input_images.materialize(plan.images, run_dir),
         "sources": _source_meta(plan.source),
+        "content_screening": screening,
         "prompt_file": "prompt.txt",
     }
     initialize_run_logs(
@@ -1083,6 +1140,7 @@ def describe_plan(plan: Plan) -> dict[str, Any]:
                       "costume": subject.character["costume"] or subject.character["costume_note"] or "usual",
                       "selectable_states": subject.character["states"],
                       "selectable_costumes": subject.character["costumes"],
+                      "content_restrictions": subject.character.get("content_restrictions"),
                       "references": listed(subject.references), "prompt": subject.prompt}
                      for subject in plan.subjects],
         "shared_references": listed(plan.shared_references),
@@ -1223,13 +1281,23 @@ def run(argv: list[str] | None = None, *, ask: Callable[..., dict[str, Any]] | N
               f"（{({**input_images.PROVENANCES, **input_images.OBJECT_PROVENANCES})[image['provenance']]}）"
               f" / {image['width']}×{image['height']}"
               + (f" / {image['license']} — {image['source_url']}" if image.get("source_url") else ""))
+    for subject in plan.subjects:
+        restriction = subject.character.get("content_restrictions")
+        if restriction:
+            print(f"[INFO] {subject.character['name_ja']} のガイドラインの制限（{restriction['group_ja']}）: "
+                  + ("、".join(f"{item['label_ja']}（{item['kind']}）" for item in restriction["restricted"]) or "なし")
+                  + (f" / 許可を明示: {'、'.join(restriction['permitted'])}" if restriction["permitted"] else ""))
     if args.dry_run:
         print("[INFO] --dry-run のため生成しません。以下が Stage 1 のプロンプトです。\n")
         for subject in plan.subjects:
             print(subject.prompt)
         return 0
 
-    summary = execute(plan, **hooks)
+    try:
+        summary = execute(plan, **hooks)
+    except PipelineInputError as err:
+        print(f"[ERROR] {err}", file=sys.stderr)
+        return 2
     for path in summary["finals"]:
         print(f"[OK] 保存: {path}")
     for error in summary["errors"]:

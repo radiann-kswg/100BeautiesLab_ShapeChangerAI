@@ -25,6 +25,10 @@ from PIL import Image  # noqa: E402
 from src.mcp_server import output_sink, tools  # noqa: E402
 from src.pipeline import input_images, shape_pipeline  # noqa: E402
 from src.utils.provider import GenerationResult  # noqa: E402
+from src.utils import content_policy  # noqa: E402
+
+# ガイドラインの禁止事項（生成前の判定など）は tests/test_content_policy.py で確かめる。ここでは上流に宣言が無い版として流す
+content_policy.load = lambda: None
 from test_pipeline import _LIGHT, _OK, _SEVERE, _fake_vision, _run  # noqa: E402
 
 
