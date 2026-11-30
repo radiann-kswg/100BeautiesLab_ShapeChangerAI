@@ -27,6 +27,10 @@ from src.mcp_server import tools  # noqa: E402
 from src.pipeline import correction_generator, natural_parser, shape_pipeline  # noqa: E402
 from src.shape import cues  # noqa: E402
 from src.shape.objects import apply_details, build_object_spec  # noqa: E402
+from src.utils import content_policy  # noqa: E402
+
+# ガイドラインの禁止事項（生成前の判定など）は tests/test_content_policy.py で確かめる。ここでは上流に宣言が無い版として流す
+content_policy.load = lambda: None
 from tests.test_pipeline import _OK, _FakeGenerator, _fake_vision, _run  # noqa: E402
 
 _EMPTY = {"shape_issues": [], "violations": [], "missing": [], "composition_issues": []}
