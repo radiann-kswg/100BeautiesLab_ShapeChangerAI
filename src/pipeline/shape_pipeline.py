@@ -648,6 +648,7 @@ def build_plan(args: argparse.Namespace, argv: list[str] | None = None, *,
 
         subjects: list[Subject] = []
         policy = content_policy.load()
+        content_policy.check_permits(args.permit, [record["work_key"] for record, _ in targets], policy)
         for number, (record, entry) in enumerate(targets, start=1):
             character = dataset.summarize_character(record, _subject_form(record, entry, args.form, joint),
                                                     state=entry.get("state") or "",

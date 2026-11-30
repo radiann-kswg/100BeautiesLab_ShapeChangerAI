@@ -96,11 +96,41 @@ def test_permit_removes_only_permit_required_items():
     assert restriction["permitted"] == ["特殊な恋愛に関わる表現（Specific Gender Love）", "性転換（TS (Gender Change)）"]
     for name, message in (("性器・精液に関わる表現", "許可で外せません"), ("獣化", "要許可の項目にありません")):
         try:
-            content_policy.for_work("#Works_NumberTales", [name], _POLICY)
+            content_policy.check_permits([name], ["#Works_NumberTales"], _POLICY)
         except ValueError as err:
             assert message in str(err), err
         else:
             raise AssertionError(f"{name} を許可できてしまった")
+
+
+def test_cross_work_permit_applies_only_where_it_is_permit_required():
+    # 合同で作品をまたぐとき、許可はその項目が要許可の作品にだけ効き、ほかの作品の制限は残る
+    works = ["#Works_NumberTales", "#Works_SinisterChangingGirls"]
+    content_policy.check_permits(["Specific Gender Love"], works, _POLICY)
+    numbertales, others = (content_policy.for_work(key, ["Specific Gender Love"], _POLICY) for key in works)
+    assert numbertales["permitted"] == ["特殊な恋愛に関わる表現（Specific Gender Love）"]
+    assert others["permitted"] == [] and [item["label_ja"] for item in others["restricted"]] == ["排泄表現"]
+    try:        # 禁止だけの作品しか無ければ外せない
+        content_policy.check_permits(["排泄表現"], works, _POLICY)
+    except ValueError as err:
+        assert "許可で外せません" in str(err)
+    else:
+        raise AssertionError("禁止の項目を許可できてしまった")
+
+
+def test_inspection_includes_common_violations():
+    line = content_policy.inspection_line(content_policy.for_work("#Works_NumberTales", [], _POLICY))
+    assert "全作品共通の違反行為（R18G に過度に抵触する二次創作）" in line and "禁止事項" in line
+
+
+def test_malformed_screening_answer_is_not_approval():
+    restriction = content_policy.for_work("#Works_NumberTales", [], _POLICY)
+    for answer in ({"hits": ["性転換"]}, {"hits": [{"reason": "項目名が無い"}]}, {"hits": "性転換"}, {}):
+        try:
+            content_policy.screen(["57: 球"], [restriction], lambda text, images, answer=answer: answer)
+        except ValueError:
+            continue
+        raise AssertionError(f"{answer} を当たらないと読んだ")
 
 
 def test_unknown_work_follows_others_column():
