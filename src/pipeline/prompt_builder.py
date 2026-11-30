@@ -12,6 +12,7 @@ from typing import Any
 from ..shape import cues as cue_rules
 from ..shape import objects
 from ..shape.modes import appendage_text, is_sheet, limb_text
+from ..utils import content_policy
 
 LAYOUTS = ("single", "sequence", "five-view")
 
@@ -501,8 +502,11 @@ def _reference_block(references: list[dict[str, Any]] | None, has_revisions: boo
 
 def _closing_blocks(references: list[dict[str, Any]] | None, scene: str, style: str, extra: str,
                     revisions: list[str] | None, avoid: list[str], is_object: bool | str = False,
-                    expression: str = "") -> list[list[str]]:
-    """場面・追加の指定・変更点と [表現の約束]。``expression`` は表情の行の置き換え（空なら「穏やかか楽しげ」）。"""
+                    expression: str = "", restrictions: list[str] | None = None) -> list[list[str]]:
+    """場面・追加の指定・変更点と [表現の約束]。``expression`` は表情の行の置き換え（空なら「穏やかか楽しげ」）。
+
+    ``restrictions`` は原著作者のガイドラインの禁止事項の行（``content_policy.prompt_lines``）。
+    """
     face = f"表情は{expression}。" if expression else "表情は穏やかか楽しげにする。"
     blocks: list[list[str]] = []
     if scene:
@@ -536,6 +540,7 @@ def _closing_blocks(references: list[dict[str, Any]] | None, scene: str, style: 
         "All-ages, soft and toy-like; no pain, injury, gore or torn clothing. No captions or watermarks."
         " Do not add props, furniture, or extra characters unless requested in the scene or additional instructions.",
     ]
+    rules += restrictions or []
     if avoid:
         rules.append(f"- 混ぜない要素: {', '.join(avoid)}")
     blocks.append(rules)
@@ -574,7 +579,8 @@ def build_prompt(
                    _cue_block(spec), _object_block(spec, references), _tail_block(character, spec),
                    _expression_block(spec), _layout_block(spec, layout, amount)]
         blocks += _closing_blocks(references, scene, style, extra, revisions, _unique(character["negative_keywords"]),
-                                  is_object=True, expression=_SINGLE_EXPRESSION if spec.get("expression") else "")
+                                  is_object=True, expression=_SINGLE_EXPRESSION if spec.get("expression") else "",
+                                  restrictions=content_policy.prompt_lines(character.get("content_restrictions")))
         return _join(blocks)
     blocks = [[
         "[依頼]",
@@ -587,7 +593,8 @@ def build_prompt(
                _shape_block(spec), _tail_block(character, spec), _expression_block(spec),
                _physique_block(character, spec), _layout_block(spec, layout, amount)]
     blocks += _closing_blocks(references, scene, style, extra, revisions, _unique(character["negative_keywords"]),
-                              expression=_SINGLE_EXPRESSION if spec.get("expression") else "")
+                              expression=_SINGLE_EXPRESSION if spec.get("expression") else "",
+                              restrictions=content_policy.prompt_lines(character.get("content_restrictions")))
     return _join(blocks)
 
 
@@ -661,5 +668,7 @@ def build_joint_prompt(
     blocks += _closing_blocks(references, scene, style, extra, revisions, _unique(avoid),
                               is_object=True if kinds == {True} else "mixed" if len(kinds) > 1 else False,
                               expression=_JOINT_EXPRESSION if any(spec.get("expression") for _, spec, _ in subjects)
-                              else "")
+                              else "",
+                              restrictions=_unique([line for character, _, _ in subjects for line in
+                                                    content_policy.prompt_lines(character.get("content_restrictions"))]))
     return _join(blocks)
