@@ -118,6 +118,18 @@ def test_cross_work_permit_applies_only_where_it_is_permit_required():
         raise AssertionError("禁止の項目を許可できてしまった")
 
 
+def test_joint_prompt_scopes_work_restrictions_to_each_subject():
+    # 作品をまたぐ合同では、作品ごとの制限にその子の名前を付ける（許可した項目を別の作品の禁止で打ち消さない）
+    izuna = content_policy.prompt_lines(
+        content_policy.for_work("#Works_NumberTales", ["Specific Gender Love"], _POLICY), "イズナ")
+    runo = content_policy.prompt_lines(content_policy.for_work("#Works_SinisterChangingGirls", [], _POLICY), "ルノ")
+    assert izuna[0] == runo[0]                                   # 共通の違反行為の行は同じ（合同で 1 つにまとまる）
+    assert izuna[1].startswith("- イズナ（ナンバーテールズ") and "特殊な恋愛" not in izuna[1] and "性器" in izuna[1]
+    assert runo[1].startswith("- ルノ（その他") and "排泄表現" in runo[1] and "性器" not in runo[1]
+    assert content_policy.prompt_lines(content_policy.for_work("#Works_NumberTales", [], _POLICY))[1].startswith(
+        "- この作品で描かない表現")
+
+
 def test_inspection_includes_common_violations():
     line = content_policy.inspection_line(content_policy.for_work("#Works_NumberTales", [], _POLICY))
     assert "全作品共通の違反行為（R18G に過度に抵触する二次創作）" in line and "禁止事項" in line

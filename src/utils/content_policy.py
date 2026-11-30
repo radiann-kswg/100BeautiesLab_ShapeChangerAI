@@ -97,13 +97,18 @@ def _note_refs(raw: Any) -> list[str]:
     return re.findall(r"※\d+'?", str(raw or ""))
 
 
-def prompt_lines(restriction: dict[str, Any] | None) -> list[str]:
-    """生成のプロンプトに足す行（制限が無ければ空）。注釈で条件が決まる項目も、描かない側に倒す。"""
+def prompt_lines(restriction: dict[str, Any] | None, subject: str = "") -> list[str]:
+    """生成のプロンプトに足す行（制限が無ければ空）。注釈で条件が決まる項目も、描かない側に倒す。
+
+    ``subject`` は合同で、作品ごとの制限をどのキャラクターに当てるかを示す名前（作品をまたぐ合同で、ある作品の
+    制限がほかの子まで縛ったり、許可した項目が別の作品の禁止で打ち消されたりしないように）。共通の違反行為の行は同じ。
+    """
     if not restriction:
         return []
     items = [_label(item) for item in restriction["restricted"]]
+    scope = f"{subject}（{restriction['group_ja']}）について" if subject else "この作品で"
     return [f"- 原著作者のガイドラインで禁止の内容は描かない: {'；'.join(restriction['violations'])}"] + (
-        [f"- この作品で描かない表現: {'、'.join(items)}。{_SHAPE_CHANGE_NOTE}"] if items else [])
+        [f"- {scope}描かない表現: {'、'.join(items)}。{_SHAPE_CHANGE_NOTE}"] if items else [])
 
 
 def inspection_line(restriction: dict[str, Any] | None) -> str:

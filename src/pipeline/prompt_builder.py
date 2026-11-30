@@ -669,6 +669,8 @@ def build_joint_prompt(
                               is_object=True if kinds == {True} else "mixed" if len(kinds) > 1 else False,
                               expression=_JOINT_EXPRESSION if any(spec.get("expression") for _, spec, _ in subjects)
                               else "",
+                              # 作品ごとの制限は、その子の名前を付けてその子にだけ当てる（共通の違反行為の行は 1 つにまとまる）
                               restrictions=_unique([line for character, _, _ in subjects for line in
-                                                    content_policy.prompt_lines(character.get("content_restrictions"))]))
+                                                    content_policy.prompt_lines(character.get("content_restrictions"),
+                                                                                character["name_ja"])]))
     return _join(blocks)
