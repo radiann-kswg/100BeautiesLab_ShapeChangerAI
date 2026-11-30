@@ -1,14 +1,14 @@
 # このリポジトリでの開発と公開状態
 
-開発は [100BeautiesLab_ShapeChangerAI](https://github.com/radiann-kswg/100BeautiesLab_ShapeChangerAI) で行う（`develop` → Pull Request → `main`）。VM はこのリポジトリの `main` をデプロイキーで clone する（[deploy-vm.md](deploy-vm.md)）。
+開発も公開も [100BeautiesLab_ShapeChangerAI](https://github.com/radiann-kswg/100BeautiesLab_ShapeChangerAI) で行う（`develop` → Pull Request → `main`）。VM はこのリポジトリの `main` を HTTPS で clone する（[deploy-vm.md](deploy-vm.md)）。
 
-2026-11-26 に、このリポジトリを GeneratorsAI とともに非公開（private）へ切り替えた。サブモジュール（CreationsAI・CreationsDB・VRCShader_ShapeChange）は公開のまま。下の「コミットに入れないもの」は、公開していた期間の履歴と再公開に備えて、非公開の間も守る。ブランチの役割は [AGENTS.md](../AGENTS.md#git-ブランチ運用) にある。
+このリポジトリは公開（public）。2026-11-26 に GeneratorsAI とともに非公開へ切り替え、2026-11-30 に再公開した。サブモジュール（CreationsAI・CreationsDB・VRCShader_ShapeChange）は、その間も公開のままだった。非公開の間に作ったコミット、Issue、Pull Request、Actions の実行ログも、再公開で公開された。再公開の前に、GitHub 上の全ブランチと Pull Request の履歴、Issue と Pull Request の本文に、秘密の値と Cloud Run の URL が無いことを確かめた。ブランチの役割は [AGENTS.md](../AGENTS.md#git-ブランチ運用) にある。
 
-2026-11-19 の途中までは、非公開の `100BeautiesLab_ShapeChangerAI-Develop` で開発し、履歴をつながない `public` ブランチを通して、このリポジトリの `main` へ 1 コミットずつ写していた。同じ日に開発をこのリポジトリへ移し、`-Develop` は使わなくなった（削除する予定）。非公開側のコミット履歴と Pull Request は持ってきていない。移した時点の内容は、`develop` の 1 コミット（`754864d`）に入っている。公開を決めた経緯は [requirements-5stage-connector.md](requirements-5stage-connector.md)。
+2026-11-19 の途中までは、非公開の `100BeautiesLab_ShapeChangerAI-Develop` で開発し、履歴をつながない `public` ブランチを通して、このリポジトリの `main` へ 1 コミットずつ写していた。同じ日に開発をこのリポジトリへ移し、`-Develop` は使わなくなった（のちに削除した）。非公開側のコミット履歴と Pull Request は持ってきていない。移した時点の内容は、`develop` の 1 コミット（`754864d`）に入っている。公開を決めた経緯は [requirements-5stage-connector.md](requirements-5stage-connector.md)。
 
 ## コミットに入れないもの
 
-2026-11-19〜26 は、`develop` も作業ブランチも push した時点で公開されていた。現在もアクセス権のある利用者には共有されるため、非公開でも以下は追跡しない。
+`develop` も作業ブランチも、push した時点で公開される。Issue と Pull Request の本文・コメントも公開される。
 
 - Cloud Run の URL とプロジェクト番号、API キーなどの秘密の値（`.env` は元から追跡外）
 - 第三者の著作物、モデル、検証用のデータ（このリポジトリには元から置かない）
