@@ -4,7 +4,7 @@
 
 このリポジトリは公開（public）。2026-11-26 に GeneratorsAI とともに非公開へ切り替え、2026-11-30 に再公開した。サブモジュール（CreationsAI・CreationsDB・VRCShader_ShapeChange）は、その間も公開のままだった。非公開の間に作ったコミット、Issue、Pull Request、Actions の実行ログも、再公開で公開された。再公開の前に、GitHub 上の全ブランチと Pull Request の履歴、Issue と Pull Request の本文に、秘密の値と Cloud Run の URL が無いことを確かめた。ブランチの役割は [AGENTS.md](../AGENTS.md#git-ブランチ運用) にある。
 
-2026-11-19 の途中までは、非公開の `100BeautiesLab_ShapeChangerAI-Develop` で開発し、履歴をつながない `public` ブランチを通して、このリポジトリの `main` へ 1 コミットずつ写していた。同じ日に開発をこのリポジトリへ移し、`-Develop` は使わなくなった（削除する予定）。非公開側のコミット履歴と Pull Request は持ってきていない。移した時点の内容は、`develop` の 1 コミット（`754864d`）に入っている。公開を決めた経緯は [requirements-5stage-connector.md](requirements-5stage-connector.md)。
+2026-11-19 の途中までは、非公開の `100BeautiesLab_ShapeChangerAI-Develop` で開発し、履歴をつながない `public` ブランチを通して、このリポジトリの `main` へ 1 コミットずつ写していた。同じ日に開発をこのリポジトリへ移し、`-Develop` は使わなくなった（のちに削除した）。非公開側のコミット履歴と Pull Request は持ってきていない。移した時点の内容は、`develop` の 1 コミット（`754864d`）に入っている。公開を決めた経緯は [requirements-5stage-connector.md](requirements-5stage-connector.md)。
 
 ## コミットに入れないもの
 
