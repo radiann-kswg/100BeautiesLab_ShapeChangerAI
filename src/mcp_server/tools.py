@@ -62,6 +62,9 @@ def build_argv(params: dict[str, Any]) -> list[str]:
         if key == "subjects":            # [{"id": "85", "mode": 0}, {"id": "26", "object": "ベッド", "parts": {…}}]
             argv += _subjects_argv(value) if value else []
             continue
+        if key == "permits":             # ["性転換"] → --permit=性転換（項目ごとに 1 つ）
+            argv += [f"--permit={name}" for name in value or []]
+            continue
         if key == "parts":               # {"arms": "肘掛け"} → --part=arms=肘掛け（部位ごとに 1 つ）
             argv += [f"--part={part}={name}" for part, name in (_clean(value or {})).items()]
             continue

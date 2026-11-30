@@ -52,6 +52,7 @@ python -m src.mcp_server                                             # コネク
 - 生成は課金を伴う。先に `--dry-run` でプロンプトと参照画像を確認し、依頼者に示してから本番実行する。5 段階は 1 回の実行で画像生成が最大 7 回ほどかかる。
 - Stage 2 の画像観察が失敗したときは、利用者が続行を明示した場合だけ先へ進む。無回答は中止として扱う。
 - Canva は、このリポジトリ用の連携（`SHAPECHANGE_CANVA_ACCESS_TOKEN`）だけを使う。GeneratorsAI の `CANVA_*` を流用しない。連携を初めて設定するときと、Canva 仕上げが 401 で省かれたときは、[src/README.md の「Canva の連携」](src/README.md#canva-の連携) の手順でトークンを取得・更新する。
+- 原著作者のガイドラインの禁止事項（CreationsAI の `policy.json` の `content_policy`）は、生成前の判定・プロンプト・検査に使う。「許可が必要」の項目は既定で禁止と同じに扱い、依頼者が原著作者の許可を得たと明言した項目だけ `--permit`（コネクタは `permits`）で外す。推測で外さない（[src/README.md の「ガイドラインの禁止事項」](src/README.md#ガイドラインの禁止事項)）。
 - キャラクターは manifest の `ai_training.allowed` が true のレコードだけを受け付ける。追加の参照画像（`--ref`）は `references/` か `outputs/` に置いたファイルに限る。
 - 入力画像（`--images`、コネクタの `images`）は、役割（加筆の起点・赤入れ・構図参考・参考画像）と出所を 1 枚ごとに指定する。受け付ける出所は、このパイプラインの生成結果と依頼者自身の作品だけ（物品化の変形先の参考に限り、CC0・パブリックドメインの画像も、出典の URL とライセンスの表記を添えて渡せる）。チャットに貼られた画像や PC の画像は、渡す前に 1 枚ずつ出所を依頼者に確かめ、推測で出所を付けない。役割ごとの枚数と渡すステージは [src/README.md の「入力画像」](src/README.md#入力画像)。
 - 形状の寸法は実行のたびに `VRCShader_ShapeChange` のシェーダーから読む。サブモジュールの更新後に読み取りが止まった場合は、`src/shape/vrc_source.py` をシェーダーの記述に合わせる。輪郭や顔の位置の記述は `src/shape/mode_descriptions.json` で直す。
