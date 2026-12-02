@@ -126,8 +126,8 @@ def _number_rule(spec: dict[str, Any] | None, surface: str) -> tuple[str, str]:
     描かれていた（58 の平面化で、カードの隅や胸の中央に番号が出た）。
     """
     if cue_rules.has(spec, "number"):
-        return (f"- 番号・紋章を、{surface}の読める位置に、設定の字形のまま残す。",
-                "Keep the number marking and emblems readable on the surface, in their original glyph shapes.")
+        return (f"- 番号・紋章を、{surface}の読める位置に、設定の字形のまま残す。元の側と体に対する大きさの比を保ち、1 つだけ描く。",
+                "Keep one readable number marking or emblem on the surface, with the original glyphs, side and relative size.")
     return ("- 番号・紋章は、設定の位置・大きさ・個数のまま扱う。設定で「隠れている・ふだん見えない」とされる番号は描かない。"
             "設定で見えている番号は、設定の位置に 1 つだけ、変形前の姿で体に対して占めていた大きさの比のまま描く。"
             "目立つ場所へ移したり、大きくしたり、2 か所に描いたりしない。参照画像の題字（名前の横の大きな番号）は写さない。",
@@ -162,6 +162,24 @@ def side_lines(character: dict[str, Any]) -> list[str]:
     ]
 
 
+def object_surface_rules(character: dict[str, Any]) -> list[str]:
+    lines = [
+        "- 元の衣装や着用物（スカーフ・リボン・首輪など）は、物の面に沿う平らな模様として残す。"
+        "物の部位に割り当てたものは指定に従う。耳・尾はそれぞれの処理指定に従う。",
+        "- Keep clothing and accessories such as scarves as flat graphics on the object's surface. "
+        "Follow explicit part mappings and the separate ear and tail instructions.",
+    ]
+    if side_lines(character):
+        lines += [
+            "- 番号や片側の印は、1 体ずつ物の正面を基準に元の体と同じ側へ移す。"
+            "正面の顔が見える投影では本人の左は画面の右、本人の右は画面の左。背面から見た投影では逆。"
+            "斜めならこの個体の面の向きと顔の中心線から判断する。",
+            "- Transfer markings to the matching body-relative side of each object's own front face. "
+            "A front-facing figure's own left is image-right and its own right is image-left; reverse for a back view.",
+        ]
+    return lines
+
+
 def _keep_block(character: dict[str, Any], spec: dict[str, Any] | None = None) -> list[str]:
     if spec and objects.is_object(spec):
         number_ja, number_en = _number_rule(spec, "物の表面")
@@ -169,6 +187,7 @@ def _keep_block(character: dict[str, Any], spec: dict[str, Any] | None = None) -
             "[物になっても維持する特徴（必須）]",
             "- 髪・肌・衣装の色と柄を、物の表面の配色と模様として残す。色相を変えない。",
             number_ja + "同じ記号を 2 か所以上に繰り返さない。",
+            *object_surface_rules(character),
         ]
         if spec["face"]["mode"] == "keep":
             lines.append("- 顔立ちと瞳の色を変えない。")

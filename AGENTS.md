@@ -12,13 +12,19 @@
 
 | エージェント | 共通運用の読み込み経路 |
 | --- | --- |
-| Codex | このリポジトリを開くとルートの `AGENTS.md` を自動で読み込む。画像生成・編集や生成環境の確認では [CODEX.md](CODEX.md) も読む |
+| Codex | このリポジトリを開くとルートの `AGENTS.md` を自動で読み込む。実装・検証、画像生成・編集、生成環境の確認では [CODEX.md](CODEX.md) も読む |
 | Claude Code / Claude Desktop の Code | [CLAUDE.md](CLAUDE.md) のインポートで `AGENTS.md` と `SOUL.md` を読み込む |
 | Claude Desktop の Cowork | [CLAUDE.Cowork.md](CLAUDE.Cowork.md) のプロジェクト指示で `AGENTS.md` を読む |
 | GitHub Copilot | [.github/copilot-instructions.md](.github/copilot-instructions.md) から `AGENTS.md` を読む |
 | その他のエージェント | リポジトリのルートを開き、`AGENTS.md` を作業指示として読む |
 
 Claude Desktop のプロジェクト指示を更新するときは、Codex にも適用する作業ルールをこのファイルに反映する。
+
+## 作業開始と引き継ぎ
+
+1. Issue・PR 対応や別エージェントの作業を引き継ぐときは、対象と完了条件、checkout のパス・ブランチ・HEAD を照合する。ステージ済み・未ステージの差分と、関連する未追跡ファイルを読み、コミット・PR・`_tasks/` の作業ログ・テスト結果と突き合わせる。生成・MCP の作業では接続先と同じジョブ・run の記録も確認する。
+2. 別エージェントが実装・動作確認中の checkout とジョブは読み取りに限る。引き継ぎ後に残る修正と必要な文書更新を行い、[テスト手順](src/README.md#テスト) に沿って関係する回帰テストを実行する。実生成・デプロイ・公開は現在の依頼と各操作の手順に従う。
+3. 対象のコミット、実行したテストと結果、残作業を記録する。既存のテスト結果と今回の確認を分け、実生成やデプロイ先での確認が残っていれば明記する。次の担当が再開できるよう、Issue・PR や該当ログの参照先を残す。
 
 ## 制作と確認
 
@@ -49,7 +55,7 @@ python -m src.mcp_server                                             # コネク
 ```
 
 - PowerShell で `python` が Microsoft Store のエイリアスに当たって起動しない場合は、`python` を `py` に読み替える。
-- 生成は課金を伴う。先に `--dry-run` でプロンプトと参照画像を確認し、依頼者に示してから本番実行する。5 段階は 1 回の実行で画像生成が最大 7 回ほどかかる。
+- 生成は課金を伴う。先に `--dry-run` でプロンプトと参照画像を確認し、依頼者に示してから本番実行する。5 段階の画像生成の上限は事前確認の `max_generated_images` を参照する。
 - Stage 2 の画像観察が失敗したときは、利用者が続行を明示した場合だけ先へ進む。無回答は中止として扱う。
 - Canva は、このリポジトリ用の連携（`SHAPECHANGE_CANVA_ACCESS_TOKEN`）だけを使う。GeneratorsAI の `CANVA_*` を流用しない。連携を初めて設定するときと、Canva 仕上げが 401 で省かれたときは、[src/README.md の「Canva の連携」](src/README.md#canva-の連携) の手順でトークンを取得・更新する。
 - 原著作者のガイドラインの禁止事項（CreationsAI の `policy.json` の `content_policy`）は、生成前の判定・プロンプト・検査に使う。「許可が必要」の項目は既定で禁止と同じに扱い、依頼者が原著作者の許可を得たと明言した項目だけ `--permit`（コネクタは `permits`）で外す。推測で外さない（[src/README.md の「ガイドラインの禁止事項」](src/README.md#ガイドラインの禁止事項)）。
