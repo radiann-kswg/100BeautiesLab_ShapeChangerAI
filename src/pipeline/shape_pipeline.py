@@ -109,6 +109,7 @@ def _provider(name: str) -> tuple[Generator, Generator, str]:
 
     ``mixed`` は GeneratorsAI の分担にそろえる: ラフ・作り直し・清書は Gemini、Stage 4 の部分修正と
     加筆の起点の編集（--quick の改稿）は GPT Image。GPT Image が失敗したら Gemini で直す。
+    Stage 5 の部分修正は清書と同じ「描く生成器」を使う（generate_finals）。
     """
     from ..gemini import generate as gemini
     if name == "gemini":
@@ -1010,7 +1011,7 @@ def execute(
             roughs, header=header, prompt=final_prompt, references=references,
             stage_dir=run_dir / "stage5_final", stem=stem, aspect=plan.aspect, count=args.count,
             generator=generator, skip_canva=args.skip_canva, title=title,
-            editor=editor, vision=vision, fallback_to_rough=not plan.joint, review=joint_review if plan.joint else review,
+            vision=vision, fallback_to_rough=not plan.joint, review=joint_review if plan.joint else review,
             allow_mirror=allow_mirror, joint_subject_names=names if plan.joint else None,
         )
     except ReferenceCancelled as err:

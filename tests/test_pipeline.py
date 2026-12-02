@@ -1175,6 +1175,29 @@ def test_side_edit_final_uses_original_and_only_keeps_verified_local_edit():
         assert "画面の左" in edit["prompt"] and "腕章" in edit["prompt"]
 
 
+def test_mixed_provider_edits_the_final_with_the_model_that_drew_it():
+    # 2026-12-02: 清書を GPT Image で部分修正すると、線と塗りが清書と揃わない。Stage 5 は清書と同じモデルで直す
+    base = _fake_vision([_OK])
+    base.final = [{**_OK, "violations": ["左右反転: 腕章を画面右から左へ"]}, _OK]
+
+    def inspect(text, images):
+        if "左右の部分修正の比較" in text:
+            return {"sides_correct": True, "rest_preserved": True, "text_preserved": True, "whole_mirrored": False}
+        return base(text, images)
+
+    draw, fix = _FakeGenerator(), _FakeGenerator()
+    original = shape_pipeline._provider
+    shape_pipeline._provider = lambda name: (draw, fix, f"label-{name}")
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, _ = _run(["--badge=57", "--mode=4", "--rough-count=1", "--provider=mixed", "--skip-canva",
+                                 "--out", tmp], vision=inspect)
+    finally:
+        shape_pipeline._provider = original
+    assert code == 0, out
+    assert fix.calls == [] and "_retry" in draw.calls[-1]["stem"]
+
+
 def test_mirrored_side_edits_require_a_single_figure_and_legible_text():
     flagged = {**_OK, "violations": ["左右反転: 腕章が本人の左"]}
     for joint, readable, accepted in ((False, True, True), (True, True, False),

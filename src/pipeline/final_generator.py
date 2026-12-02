@@ -126,7 +126,6 @@ def generate_finals(
     title: str,
     fallback_to_rough: bool = True,
     review: Review | None = None,
-    editor: Generator | None = None,
     vision: Vision | None = None,
     allow_mirror: bool = False,
     joint_subject_names: list[str] | None = None,
@@ -135,6 +134,8 @@ def generate_finals(
 
     ``review`` を渡すと、合同の取り違えの部分修正、清書の描き直し、左右の部分修正をこの順で各 1 回まで行う。
     フォールバック画像は検査結果だけを記録する。改善を再検査できた候補を採用する。
+    部分修正も清書と同じ ``generator`` で描く。完成画像を別の画像モデルで編集すると作風が変わるため
+    （2026-12-02、mixed で GPT Image が清書を編集して線と塗りが清書と揃わなかった）。
     """
     stage_dir.mkdir(parents=True, exist_ok=True)
     notes: list[str] = []
@@ -180,7 +181,7 @@ def generate_finals(
                     "構図と背景を保ち、指摘部位以外の輪郭・顔・耳・尾・番号・小物は参照1のまま保つ。",
                     _reference_roles(retry_refs),
                 ])
-                retry_generator, suffix = editor or generator, "mixing_retry"
+                retry_generator, suffix = generator, "mixing_retry"
             elif method == "redraw":
                 issues = [issue for issue in original_review.reasons if issue not in localized_issues]
                 if not any(issue not in original_review.side_reasons for issue in issues):
@@ -196,7 +197,7 @@ def generate_finals(
                     continue
                 retry_refs = _partial_references(image, references)
                 retry_prompt = "\n".join([laterality.EDIT, _reference_roles(retry_refs), *issues, *keep_owners])
-                retry_generator, suffix = editor or generator, "side_retry" if redrawn else "retry"
+                retry_generator, suffix = generator, "side_retry" if redrawn else "retry"
 
             entry: dict[str, Any] = {"from": image.name, "reason": issues, "kept": image.name, "method": method}
             retries.append(entry)
