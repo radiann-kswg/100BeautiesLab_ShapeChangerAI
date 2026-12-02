@@ -9,6 +9,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from PIL import Image
+
 _ROOT = Path(__file__).resolve().parents[1]
 for path in (_ROOT, Path(__file__).resolve().parent):
     if str(path) not in sys.path:
@@ -175,6 +177,77 @@ def test_joint_with_no_target_limbs_spends_no_credits():
         report = structure.check_joint(path, [("42", kept, path), ("58", kept, path)], path, Mock(), build)
     assert report["skipped"] and len(report["members"]) == 2
     build.assert_not_called()
+
+
+
+def _tripo_client(balance=25):
+    from unittest.mock import AsyncMock
+    from tripo3d import TaskStatus
+
+    client = AsyncMock()
+    client.__aenter__.return_value = client
+    client.get_balance.return_value.balance = balance
+    client.image_to_model.return_value = "task-h31"
+    client.wait_for_task.return_value.status = TaskStatus.SUCCESS
+    return client
+
+
+def test_build_3d_sends_h31_without_texture_or_orientation_and_saves_png():
+    """#39: 廃止された v2.5 ではなく H3.1 を、テクスチャなし・向きの指定なしで送る。"""
+    from unittest.mock import patch
+
+    client = _tripo_client()
+
+    async def download(task, out_dir):
+        path = Path(out_dir) / "task-h31_rendered.webp"
+        Image.new("RGB", (4, 4)).save(path, "WEBP")
+        return str(path)
+    client.download_rendered_image.side_effect = download
+    with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", {"TRIPO_API_KEY": "test-only"}), \
+            patch("tripo3d.TripoClient", return_value=client):
+        folder = Path(tmp)
+        made = structure.build_3d(folder / "final.png", folder / "structure")
+        assert made["preview"].name == "final_tripo.png" and made["preview"].is_file()
+        assert not list((folder / "structure").glob("*.webp"))
+    assert structure.MODEL == "v3.1-20260211"
+    (args, kwargs), = [(c.args, c.kwargs) for c in client.image_to_model.await_args_list]
+    assert kwargs == {"model_version": "v3.1-20260211", "texture": False, "pbr": False}
+
+
+def test_retired_model_timeout_and_missing_preview_keep_the_final_image():
+    """#39: 400/2015・タイムアウト・プレビュー欠落は、単体も合同も未確認（skipped）にして完成画像を残す。"""
+    from unittest.mock import Mock, patch
+    from tripo3d.exceptions import TripoAPIError, TripoPollTimeoutError
+
+    def retired(client):
+        client.image_to_model.side_effect = TripoAPIError(
+            2015, "model version deprecated https://signed.example/x?Signature=secret")
+
+    def timeout(client):
+        client.wait_for_task.side_effect = TripoPollTimeoutError("task-h31", 600)
+
+    def no_preview(client):
+        client.download_rendered_image.return_value = None
+
+    for name, break_it, expected in (("retired", retired, "2015"), ("timeout", timeout, "600"),
+                                     ("no_preview", no_preview, "プレビュー画像を返しませんでした")):
+        client = _tripo_client()
+        break_it(client)
+        vision = Mock()
+        with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", {"TRIPO_API_KEY": "test-only"}), \
+                patch("tripo3d.TripoClient", return_value=client):
+            folder = Path(tmp)
+            image = folder / "final.png"
+            Image.new("RGB", (4, 4)).save(image)
+            solo = structure.check(image, spec=_SPHERE, out_dir=folder / "structure", vision=vision)
+            joint = structure.check_joint(image, [("42", _SPHERE, image), ("58", _SPHERE, image)],
+                                          folder / "structure", vision)
+            assert image.is_file(), name
+        for report in (solo, joint, *joint["members"].values()):
+            assert report["skipped"] is True and expected in report["error"], (name, report)
+        text = json.dumps([solo, joint], ensure_ascii=False)
+        assert "https://" not in text and "Signature" not in text and "test-only" not in text, name
+        vision.assert_not_called()
 
 
 if __name__ == "__main__":
