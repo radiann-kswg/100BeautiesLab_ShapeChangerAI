@@ -763,6 +763,14 @@ def test_hidden_numbers_extra_tails_and_joint_final_review():
         {"tail_tips": [], "figure_count": 1, "numbers": [{"text": "12", "position": "上"}, {"text": "3", "position": "右"}]},
         hidden, result)
     assert result["violations"] == []
+    # 「隠れることがある」「一部が隠れる」番号は描く。25 の番号を Stage 4 が消し、清書が反対の側に足していた（2026-12-02）
+    assert not correction_generator._hidden_number({"appearance_details": [
+        "Chest / character's Left / NumberMark: the gray fur area on the left chest of the sphere"
+        " (may be hidden by scarf and charm accessories); dark color; Arabic numeral '25'"]})
+    assert not correction_generator._hidden_number({"appearance_details": [   # 肩は見えなくても胸の「28」は見える
+        "Shoulder / character's Left / NumberMark: body paint (not visible when wearing a blazer); Arabic numeral '28'",
+        "Chest / NumberMark: on the innerwear (partially hidden when wearing a blazer); orange; Arabic numeral '28'"]})
+    assert correction_generator._hidden_number(hidden)
 
     # 合同の清書も 1 体ずつ検査し、指摘があれば 1 回やり直す。画風はラフに渡さない
     generator, vision = _FakeGenerator(), _fake_vision([_OK, _OK, _OK, _OK])

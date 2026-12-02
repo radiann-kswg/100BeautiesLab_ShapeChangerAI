@@ -129,10 +129,13 @@ def _number_rule(spec: dict[str, Any] | None, surface: str) -> tuple[str, str]:
         return (f"- 番号・紋章を、{surface}の読める位置に、設定の字形のまま残す。元の側と体に対する大きさの比を保ち、1 つだけ描く。",
                 "Keep one readable number marking or emblem on the surface, with the original glyphs, side and relative size.")
     return ("- 番号・紋章は、設定の位置・大きさ・個数のまま扱う。設定で「隠れている・ふだん見えない」とされる番号は描かない。"
+            "「隠れることがある・一部が隠れる」とされる番号は、設定の側に描く（重なる小物で一部が隠れてよい）。"
             "設定で見えている番号は、設定の位置に 1 つだけ、変形前の姿で体に対して占めていた大きさの比のまま描く。"
             "目立つ場所へ移したり、大きくしたり、2 か所に描いたりしない。参照画像の題字（名前の横の大きな番号）は写さない。",
             "Keep number markings and emblems at their original position, size and count. Do not draw a marking"
-            " the design describes as hidden or normally not visible. Draw a visible one once, at its original"
+            " the design describes as hidden or normally not visible. A marking that is only sometimes or partly"
+            " hidden (by a scarf, charm or outerwear) is still drawn on its own side, partly covered if needed."
+            " Draw a visible one once, at its original"
             " place and at the share of the body it had before the transformation; never move it somewhere"
             " prominent, enlarge it or repeat it. Do not copy the large title number next to the name on the"
             " reference sheet.")
