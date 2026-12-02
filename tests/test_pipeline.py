@@ -452,7 +452,7 @@ def test_a_run_still_draws_when_every_inspection_fails():
     assert inspections and all(correction_generator._CLOSED_EYES_RULE in text for text in inspections)
 
 
-def test_mixed_provider_fixes_roughs_with_the_editor_and_draws_the_rest_with_the_main_model():
+def test_mixed_provider_draws_roughs_with_gpt_image_and_finals_with_gemini():
     draw, fix = _FakeGenerator(), _FakeGenerator()
     original = shape_pipeline._provider
     shape_pipeline._provider = lambda name: (draw, fix, f"label-{name}")
@@ -466,9 +466,9 @@ def test_mixed_provider_fixes_roughs_with_the_editor_and_draws_the_rest_with_the
         shape_pipeline._provider = original
     assert code == 0, out
     assert run_dir.name.split("_")[2] == "mixed" and meta["service"] == "mixed"
-    # 部分修正だけが editor。ラフ・作り直し・清書は描く側のモデル
-    assert [call["stem"] for call in fix.calls] == ["rough_01_corrected"]
-    assert [call["stem"] for call in draw.calls] == ["rough", "rough_03_regen", "mode04_NumberTales-57"]
+    # ラフ・作り直し・部分修正（Stage 3・4）は GPT Image、清書（Stage 5）は Gemini（2026-12-02 の描き比べ）
+    assert [call["stem"] for call in fix.calls] == ["rough", "rough_01_corrected", "rough_03_regen"]
+    assert [call["stem"] for call in draw.calls] == ["mode04_NumberTales-57"]
 
 
 def test_mixed_editor_falls_back_to_gemini_when_gpt_image_fails():
@@ -1195,7 +1195,33 @@ def test_mixed_provider_edits_the_final_with_the_model_that_drew_it():
     finally:
         shape_pipeline._provider = original
     assert code == 0, out
-    assert fix.calls == [] and "_retry" in draw.calls[-1]["stem"]
+    assert "_retry" in draw.calls[-1]["stem"] and not any("_retry" in call["stem"] for call in fix.calls)
+
+
+def test_final_gets_grayscale_roughs_and_falls_back_to_the_colour_original():
+    from PIL import Image
+
+    from src.pipeline import final_generator
+
+    with tempfile.TemporaryDirectory() as tmp:
+        rough = Path(tmp) / "char_x" / "stage3_rough" / "rough_01.png"
+        rough.parent.mkdir(parents=True)
+        Image.new("RGB", (8, 8), (200, 40, 40)).save(rough)
+        guide = final_generator.rough_guide(rough, Path(tmp) / "guides", "検査を通ったラフ")
+        with Image.open(guide["path"]) as gray:
+            assert gray.mode == "L"
+        assert guide["source"] == rough and "白黒" in guide["role"]
+        assert "線の太さと強弱、影と塗り、配色はラフから写さず" in final_generator.SINGLE_HEADER
+
+        def failing(*args, **kwargs):
+            raise ProviderError("generation failed")
+
+        result = final_generator.generate_finals(
+            [guide], header="", prompt="", references=[], stage_dir=Path(tmp) / "stage5", stem="final",
+            aspect="1:1", count=1, generator=failing, skip_canva=True, title="t")
+        (fallback,) = result["all"]
+        with Image.open(fallback) as image:      # 清書に失敗したら、色付きの元のラフを完成画像にする
+            assert image.mode == "RGB"
 
 
 def test_mirrored_side_edits_require_a_single_figure_and_legible_text():
