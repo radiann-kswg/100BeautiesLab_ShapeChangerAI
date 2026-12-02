@@ -73,7 +73,9 @@ def test_duplicated_numbers_are_counted_blind_and_reported():
     correction_generator._measured_issues(measured, {"tail_count": None}, result, build_object_spec("ソファ"))
     assert result["violations"] == ["番号: 「63」が 2 か所（ベルト、座面の前面）に描かれている。設定の位置に 1 つだけ描く"]
     # 数える呼び出しには、どの番号かを知らせない
-    assert "63" not in correction_generator._MEASURE_PROMPT and "numbers" in correction_generator._MEASURE_PROMPT
+    prompts = []
+    correction_generator.measure(Path("draft.png"), lambda prompt, _: prompts.append(prompt) or measured)
+    assert "63" not in prompts[0] and "numbers" in prompts[0]
 
 
 # ── #16 尾 ──────────────────────────────────────────────────────────
@@ -86,7 +88,9 @@ def test_tail_tips_are_listed_with_positions_and_the_layout_reaches_prompt_and_i
                                           {"tail_count": 6}, result, spec)
     assert result["missing"] == [] and result["tail_counts"] == ["尾: 先端が見えているのは 2 本（左、右下）。設定は 6 本なので、配置は「左に 3 本、"
                                  "右上に 1 本、右の壁際に 2 本」のとおりにし、6 本すべての先端が見えるように描く"]
-    assert "髪の房・リボン・衣装の飾り・物の房飾りは尾に入れない" in correction_generator._MEASURE_PROMPT
+    prompts = []
+    correction_generator.measure(Path("draft.png"), lambda prompt, _: prompts.append(prompt) or {})
+    assert "髪の房・リボン・衣装の飾り・物の房飾りは尾に入れない" in prompts[0]
 
     preview = _preview(["--badge", "26", "--object", "ベッド", "--tail-layout", "左に 3 本、右上に 1 本、右の壁際に 2 本"])
     prompt = preview["subjects"][0]["prompt"]

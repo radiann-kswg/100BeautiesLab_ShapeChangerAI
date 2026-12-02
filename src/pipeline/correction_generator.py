@@ -33,6 +33,9 @@ import re
 from pathlib import Path
 from typing import Any, Callable
 
+from beauty_review.measure import measure
+from beauty_review.mixing import mixed_issues, mixing_prompt
+
 from ..shape import cues as cue_rules
 from ..shape import objects
 from ..shape.modes import appendage_text, is_sheet, limb_text
@@ -41,7 +44,7 @@ from ..utils.provider import GenerationResult, ProviderError
 from . import laterality
 from .design_reference import Vision, observation_block
 from .input_images import for_stage
-from .prompt_builder import side_lines, state_lines
+from .prompt_builder import object_surface_rules, side_lines, state_lines
 
 Generator = Callable[..., GenerationResult]
 #: 添付する参照の並びから、作画指定のプロンプトを組む関数。
@@ -178,6 +181,7 @@ def _object_inspection_prompt(character: dict[str, Any], spec: dict[str, Any], d
     name, face = spec["name_ja"], spec["face"]["mode"]
     target = [
         f"- 物: {name}",
+        *object_surface_rules(character),
         "- 配色と模様: 髪・肌・衣装の色と柄を、物の表面の配色と模様に移す。番号や紋章は物の表面に描く。",
         f"- 顔: {objects.face_text(spec)[0]}",
         f"- 腕: {objects.limb_text(spec, 'arms')[0]}",
@@ -212,6 +216,8 @@ def _object_inspection_prompt(character: dict[str, Any], spec: dict[str, Any], d
         + "、人の体の輪郭（頭・胴・肩・腰の形）が残りすぎている、腕・脚・耳・尾の扱いが指定と違う場合に入れる。\n"
         "- violations: 物の表面の配色や模様が、キャラクターの髪・肌・衣装の色と柄から取られていなければ「配色: 〜」、"
         f"{face_rule}、設定に無い装飾の描き足しは「蛇足: 〜」、説明文・ラベル・透かしは「文字: 〜」として入れる。"
+        "見せる設定の番号が大きすぎる、または隠れている番号が描かれたときは「番号: 〜」。"
+        "番号の側が逆なら「左右反転: 〜」。表面の模様にする着用物が立体で突き出すなら「装飾: 〜」。"
         + ("変形先の参考の画像にあるロゴ・文字・キャラクターの柄や配色が写っていれば「写し込み: 〜」として入れる。"
            if has_object_image else "") + "\n"
         "- missing: "
@@ -316,14 +322,15 @@ def inspect_joint_member(image: Path, *, character: dict[str, Any], spec: dict[s
     """合同の完成画像のうち、1 体だけをラフと同じ観点で検査する。直しはしない。
 
     合同の清書は、取り違えの検査しかしていなかった。ラフの検査を通った特徴が清書で崩れても気付けない。
-    数え上げ（尾・体数）はほかの子まで数えるので行わない。
+    数え上げはパイプラインで完成画像ごとに行う。
     """
     official = [ref for ref in references if ref.get("official")]
     # 構図の文（場面に溶け込む構図では別の文）を、誰を検査するかの文に置き換える（PR #26 のレビュー）
     prompt = _inspection_prompt(character, spec, "single", 1.0, design, bool(official)).replace(
         _layout_note(spec, "single"),
         f"この絵には {character['name_ja']} のほかに {'、'.join(others)} も描かれている。検査するのは "
-        f"{character['name_ja']} の 1 体だけ。ほかのキャラクター、場面の物と背景、体数、見切れは問題にしない。", 1)
+        f"{character['name_ja']} の 1 体だけ。ほかのキャラクター、場面の物と背景、体数、見切れは問題にしない。"
+        "番号の左右はこの1体の物の正面・顔・向きから求める。隣の個体や画面全体の左右は基準にしない。", 1)
     images = [("検査対象の完成画像", image)] + [(f"公式画像: {ref['role']}", ref["path"]) for ref in official[:2]]
     try:
         raw = vision(prompt, images)
@@ -351,46 +358,17 @@ def inspect_joint_mixing(image: Path, characters: list[dict[str, Any]], vision: 
         f"- {character['name_ja']}: " + (" / ".join(character["appearance_details"]) or "（文字の設定資料なし）")
         for character in characters
     )
-    prompt = (
-        f"この画像には、次の {len(characters)} 体のキャラクターが、形を変えた姿で 1 体ずつ描かれているはずです。\n"
-        f"[キャラクターと識別記号]\n{listed}\n\n"
-        "[検査のしかた]\n"
-        "- あるキャラクターの番号・名前の表記・ラベル・タグ・紋章・髪飾りが、別のキャラクターにも描かれていれば、"
-        "mixed に「<描かれている側の名前> に <持ち主の名前> の <記号>」の形で入れる。\n"
-        f"- 描かれているキャラクターが {len(characters)} 体でなければ、mixed に「体数: <何体いるか>。{len(characters)} 体を描く」と入れる。\n"
-        "- 設定のうえで両方が持つ特徴（同じ種族の耳、同じ色の髪など）は入れない。形状変化による輪郭の違いも入れない。\n"
-        + ("- 2 枚目以降は、各キャラクターの検査を通ったラフ（配色の基準）。1 枚目の検査対象で、あるキャラクターの"
-           "髪・肌・瞳・耳・尾・衣装の色が、そのキャラクター自身のラフとは別の色相になっていて、ほかのキャラクターの色に"
-           "寄っていれば（例: 橙の髪がピンク）、mixed に「配色: <名前> の <部位> が <検査対象での色>（基準は <色>）」と入れる。\n"
-           "- 配色の指摘に入れないもの: 明るさや彩度だけの差、陰影・照明・場面の光の差、素材感の違い、形や構図の違い、"
-           "隠れて見えない部位。\n" if basis else "")
-        + '次の JSON だけを返してください（日本語の短い文。問題が無ければ空配列）: {"mixed": []}'
-    )
+    prompt = mixing_prompt(listed, len(characters), has_colour_basis=bool(basis))
     images = [("検査対象の完成画像", image)] + [
         (f"配色の基準: {character['name_ja']}（検査を通ったラフ）", path) for character, path in zip(characters, basis)]
     try:
         raw = vision(prompt, images)
-        if not isinstance(raw.get("mixed"), list):
-            raise ProviderError("取り違えの検査の答えに mixed（配列）がありません")
-    except ProviderError as err:
+        found = mixed_issues(raw)
+    except (ProviderError, ValueError) as err:
         print(f"[WARN] Stage 5: {image.name} の取り違えの検査に失敗しました: {err}")
         return {"mixed": [], "skipped": True, "error": str(err)}
-    return {"mixed": [str(item) for item in raw["mixed"] if item], "skipped": False}
+    return {"mixed": found, "skipped": False}
 
-
-_MEASURE_PROMPT = (
-    "この画像に描かれているものを、見えているとおりに数えて答えてください。"
-    "推測や、キャラクターの設定についての知識は使わないでください。\n"
-    # 位置の例文を書くと、例文をそのまま写した答えになる（2026-11-26 の 57 の真球で「背もたれの右端」、
-    # 書き換えた「右端の中ほど」も、8 本見える尾を「1 本（右端の中ほど）」と答えた）。例は書かない
-    "- tail_tips: 動物の尾の先端を 1 本ずつ、画像の中のどこにあるかと一緒に挙げる。位置は 1 本ごとに、ほかと区別できる書き方にする（同じ書き方を繰り返さない）。先端が見えているもの"
-    "だけ。尾は、根元から先端へ細くなる毛の束。髪の房・リボン・衣装の飾り・物の房飾りは尾に入れない。無ければ空配列\n"
-    "- figure_count: 描かれているキャラクターの体数\n"
-    "- numbers: 絵の中に描かれた数字（番号）を 1 つずつ、書かれている文字・位置・大きさと一緒に挙げる。"
-    "同じ数字が 2 か所にあれば 2 件挙げる。無ければ空配列\n"
-    '次の JSON だけを返してください: {"tail_tips": [{"position": ""}], "figure_count": 1, '
-    '"numbers": [{"text": "", "position": "", "size": ""}]}'
-)
 
 #: 清書をやり直すきっかけにする指摘（形状の指摘はすべて）。2026-11-24 の 63 のソファで、赤入れの指摘が出ても
 #: 清書をやり直さず、消したブーツと大きな番号が完成画像に残った。
@@ -398,22 +376,8 @@ _RETRY_PREFIXES = {
     "composition_issues": ("赤入れ未反映", "赤入れの印"),
     # 尾の本数の指摘は _pop_tail_counts が tail_counts へ移すので、ここに残る「尾」は配置などの指摘だけ
     "missing": ("尾", "番号", "重複", "配色"),
-    "violations": ("番号", "重複", "配色", "禁止事項", *laterality.PREFIXES),
+    "violations": ("番号", "重複", "配色", "禁止事項", "装飾", *laterality.PREFIXES),
 }
-
-
-def _measure(image: Path, vision: Vision) -> dict[str, Any]:
-    """設定を知らせずに数えさせる。失敗したか、答えの項目が欠けていたら ``error`` だけを返す（照合しない）。"""
-    try:
-        measured = vision(_MEASURE_PROMPT, [("数える対象の画像", image)])
-        figures = measured.get("figure_count")
-        if not (isinstance(measured.get("tail_tips"), list) and isinstance(measured.get("numbers"), list)
-                and isinstance(figures, int) and not isinstance(figures, bool)):
-            raise ProviderError(f"数えた結果の項目が欠けているか型が違います: {json.dumps(measured, ensure_ascii=False)[:200]}")
-        return measured
-    except ProviderError as err:
-        print(f"[WARN] {image.name} の本数を数えられませんでした: {err}")
-        return {"error": str(err)}
 
 
 def _measured_issues(measured: dict[str, Any], character: dict[str, Any], result: dict[str, list[str]],
@@ -484,7 +448,7 @@ def inspect_rough(image: Path, prompt: str, official: list[dict[str, Any]], visi
         key: [str(v) for v in raw.get(key) or [] if v] if isinstance(raw.get(key), list) else []
         for key in _ISSUE_KEYS
     }
-    measured = _measure(image, vision) if layout == "single" else {}
+    measured = measure(image, vision) if layout == "single" else {}
     _measured_issues(measured, character, result, spec)
     result["tail_counts"] = result.get("tail_counts", []) + _pop_tail_counts(result)
     result["measurements"] = measured

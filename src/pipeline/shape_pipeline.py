@@ -58,6 +58,8 @@ from .correction_generator import (
     correct_roughs, final_issues, inspect_final, inspect_joint_member, inspect_joint_mixing, retry_issues,
 )
 from .design_reference import Confirm, ReferenceCancelled, Vision, observation_block, observe_design
+from beauty_review.measure import joint_tail_counts, measure
+
 from . import laterality
 from .final_generator import JOINT_HEADER, SINGLE_HEADER, FinalReview, generate_finals, rough_reference
 from .input_images import for_stage
@@ -393,8 +395,9 @@ class Plan:
         """この実行で生成しうる画像の枚数の上限（ラフ + その修正 + 完成）。"""
         if self.args.quick:
             return self.args.count
-        # 清書 1 枚につき、描き直しと左右の部分修正を各 1 回まで行う。
-        return len(self.subjects) * self.rough_count * 2 + self.args.count * 3
+        # 清書 1 枚につき、描き直しと左右の部分修正を各 1 回、合同は取り違えの部分修正も 1 回。
+        final_attempts = 4 if self.joint else 3
+        return len(self.subjects) * self.rough_count * 2 + self.args.count * final_attempts
 
     @property
     def rough_count(self) -> int:
@@ -955,10 +958,11 @@ def execute(
         inspected: dict[str, dict[str, Any]] = {}
 
         mixing: dict[str, dict[str, Any]] = {}
+        joint_measurements: dict[str, dict[str, Any]] = {}
+        names = [subject.character["name_ja"] for subject in plan.subjects]
 
         def joint_review(image: Path) -> FinalReview:
             """合同の清書を 1 体ずつ検査する。ラフで通った特徴が清書で崩れたら、やり直し候補を検査する。"""
-            names = [subject.character["name_ja"] for subject in plan.subjects]
             members: dict[str, dict[str, Any]] = {}
             report = FinalReview()
             labels = [f"{name}（{index}体目）" if names.count(name) > 1 else name
@@ -976,6 +980,7 @@ def execute(
                     print(f"[WARN] Stage 5: {image.name} の {name} に指摘がありました: {' / '.join(final_issues(found))}")
                 _record_final_issues(report, found, name)
             inspected[image.name] = members
+            joint_measurements[image.name] = measure(image, vision, joint=True)
             mix = inspect_joint_mixing(image, [s.character for s in plan.subjects], vision,
                                        [images[0] for _, _, images, _ in best])
             mixing[image.name] = mix
@@ -1006,7 +1011,7 @@ def execute(
             stage_dir=run_dir / "stage5_final", stem=stem, aspect=plan.aspect, count=args.count,
             generator=generator, skip_canva=args.skip_canva, title=title,
             editor=editor, vision=vision, fallback_to_rough=not plan.joint, review=joint_review if plan.joint else review,
-            allow_mirror=allow_mirror,
+            allow_mirror=allow_mirror, joint_subject_names=names if plan.joint else None,
         )
     except ReferenceCancelled as err:
         return finish("cancelled", [], [str(err)], {})
@@ -1028,6 +1033,13 @@ def execute(
                       f"{' / '.join(inspection['mixed'])}")
         stages["stage5"]["mixing"] = mixing
         summary["mixing"] = selected_mixing
+        stages["stage5"]["measurements"] = joint_measurements
+        counts = {path.name: joint_tail_counts(joint_measurements[path.name]) for path in stage5["synth"]}
+        summary["tail_counts"] = stages["stage5"]["tail_counts"] = {name: rows for name, rows in counts.items() if rows}
+        summary["tail_count_unverified"] = stages["stage5"]["tail_count_unverified"] = {
+            path.name: joint_measurements[path.name]["error"] for path in stage5["synth"]
+            if "error" in joint_measurements[path.name]
+        }
         issues = {}
         for path in stage5["synth"]:
             mix = mixing[path.name]

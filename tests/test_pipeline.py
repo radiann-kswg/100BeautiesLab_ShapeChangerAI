@@ -276,6 +276,11 @@ def _fake_vision(inspections, observation=None):
             if isinstance(observation, Exception):
                 raise observation
             return observation or {"observations": ["尾は 7 本に見える"], "unknowns": ["背面の模様"], "conflicts": []}
+        if '"members"' in text:
+            return {**_COUNTED, "figure_count": 2, "members": [
+                {"position": "画面左", "visible_number": "25", "tail_tips": [{"position": "左下"}]},
+                {"position": "画面右", "visible_number": "52", "tail_tips": []},
+            ]}
         if "見えているとおりに数えて" in text:      # 設定を知らせない計数。判定の直後に、同じラフについて呼ばれる
             measured = vision.measurements.pop(0) if vision.measurements else dict(_COUNTED)
             if isinstance(measured, Exception):
@@ -626,7 +631,7 @@ def test_final_with_a_shape_issue_is_redrawn_once_and_the_better_one_is_kept():
     # 形状以外の指摘（蛇足など）だけなら、やり直さない。合同の清書も 1 回までやり直す
     plan = shape_pipeline.describe_plan(shape_pipeline.build_plan(shape_pipeline.parse_args(["--badge", "57", "--mode", "4"])))
     joint = shape_pipeline.describe_plan(shape_pipeline.build_plan(shape_pipeline.parse_args(["--joint", "85:0,73:3"])))
-    assert plan["max_generated_images"] == 9 and joint["max_generated_images"] == 11
+    assert plan["max_generated_images"] == 9 and joint["max_generated_images"] == 12
 
 
 def test_requested_scene_objects_are_not_reported_as_additions():
@@ -721,15 +726,15 @@ def test_joint_run_inspects_each_character_then_draws_them_together():
     # 取り違えが見つかった合同の完成画像も、指摘が残った完成画像として返す
     assert [s["shape"]["mode"] for s in meta["subjects"]] == [0, 3] and meta["status"] == "ok_with_issues"
     rough_85, rough_73, final, retry = generator.calls
-    assert "73(ナトミ) に 85(ハッコ) の番号" in retry["prompt"]
+    assert "73(ナトミ) に写った85(ハッコ) の番号だけを消す" in retry["prompt"]
     assert "公園の芝生" not in rough_85["prompt"] and "立方体" in rough_85["prompt"] and "膨体" in rough_73["prompt"]
     assert [ref["role"] for ref in final["references"][:2]] == ["検査を通ったラフ: 85(ハッコ)", "検査を通ったラフ: 73(ナトミ)"]
-    # 公式画像にも持ち主の名前を付け、完成画像では識別記号の取り違えを見て記録する（直しはしない）
+    # 公式画像にも持ち主の名前を付け、清書の取り違えが残った候補は採用しない。
     assert [ref["role"][-9:] for ref in final["references"][2:]] == ["（85(ハッコ)）", "（73(ナトミ)）"]
     assert "持ち主のキャラクターにだけ描きます" in prompt
     assert meta["stages"]["stage5"]["mixing"] == {
         "joint_01.png": {"mixed": ["73(ナトミ) に 85(ハッコ) の番号"], "skipped": False},
-        "joint_01_retry_01.png": {"mixed": ["73(ナトミ) に 85(ハッコ) の番号"], "skipped": False}}
+        "joint_01_mixing_retry_01.png": {"mixed": ["73(ナトミ) に 85(ハッコ) の番号"], "skipped": False}}
     # 各キャラクターの検査を通ったラフを配色の基準として添え、色の混ざりも見る（2026-11-25 の 26 と 63 の寝室）
     assert vision.seen[-1]["labels"] == ["検査対象の完成画像", "配色の基準: 85(ハッコ)（検査を通ったラフ）",
                                          "配色の基準: 73(ナトミ)（検査を通ったラフ）"]
@@ -1210,6 +1215,97 @@ def test_side_edit_rough_keeps_original_on_inconclusive_comparison():
         (run_dir,) = Path(tmp).iterdir()
         (entry,) = json.loads((run_dir / "stage4_correct" / "analysis_log.json").read_text("utf-8"))
         assert entry["action"] == "kept_after_rejected_edit" and not entry["side_edit_check"]["accepted"]
+
+
+def test_joint_objects_retry_reversed_number_and_record_visible_tips():
+    side = "左右反転: 25 の番号を物の正面で本人の左（画面右）へ戻す"
+    base = _fake_vision([_OK, _OK])
+    base.final = [{**_OK, "violations": [side]}, _OK, _OK, _OK]
+    generator = _FakeGenerator()
+
+    def vision(text, images):
+        if "sides_correct は" in text:
+            return dict(sides_correct=True, whole_mirrored=False, text_preserved=True, rest_preserved=True)
+        return base(text, images)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        result = shape_pipeline.run_pipeline(
+            ["--joint=25:麻雀牌,52:麻雀牌", "--rough-count=1", "--skip-canva", f"--out={tmp}"],
+            generate=generator, vision=vision,
+        )
+        meta = json.loads((Path(result["run_dir"]) / "run_meta.json").read_text(encoding="utf-8"))
+    assert meta["stages"]["stage5"]["tail_counts"] == result["tail_counts"]
+    retry, = result["final_retries"]
+    assert retry["method"] == "side_edit" and retry["kept"] == retry["to"]
+    assert "元の衣装や着用物" in generator.calls[0]["prompt"] and "面に沿う平らな模様" in generator.calls[0]["prompt"]
+    assert any("番号の左右はこの1体" in call["text"] for call in base.seen)
+    assert result["tail_counts"][retry["kept"]] == [
+        "画面左（見えている番号 25）: 見える尾の先端 1 本（左下）",
+        "画面右（見えている番号 52）: 見える尾の先端 0 本",
+    ]
+
+
+def test_joint_accessory_mixup_edits_only_the_wrong_wearer_before_redraw():
+    copied_scarf = "52(イツギ) に 25(フィズ) の深緑色のスカーフと、紺色の葉形の宝石5枚をリングで束ねたチャーム"
+    copied_clip = "25(フィズ) に 52(イツギ) の青緑色の髪留め"
+    palette = "配色: 25(フィズ) の胸元の毛が青みがかった白（基準はクリーム色）"
+    shape_regression = {**_OK, "shape_issues": ["狐耳が牌の表面の絵になっている"]}
+    for owner_preserved, rest_preserved, verified, redraw_regression in (
+        (True, True, True, "shape"),
+        (False, True, True, "shape"),
+        (True, False, True, "shape"),
+        (True, True, False, "shape"),
+        (True, True, True, "owner"),
+        (True, True, True, "mixing"),
+    ):
+        palette_findings = [palette]
+        redraw_findings = []
+        if redraw_regression == "mixing":
+            palette_findings.append("体数: 背景の個体と区別できない")
+            redraw_findings.append("52(イツギ) に 25(フィズ) のスカーフ")
+        base = _fake_vision([_OK, _OK])
+        base.mixing = [{"mixed": [copied_scarf, copied_clip, *palette_findings]},
+                       {"mixed": palette_findings}, {"mixed": redraw_findings}]
+        base.final = [_OK, _OK, _OK, _OK, shape_regression if redraw_regression == "shape" else _OK, _OK]
+        generator = _FakeGenerator()
+
+        def vision(text, images):
+            if "取り違えの部分修正の比較" in text:
+                assert images[0][1].name == "joint_01.png"
+                assert copied_scarf in text and copied_clip in text
+                return {"targets_fixed": verified, "owner_preserved": owner_preserved,
+                        "rest_preserved": rest_preserved}
+            if "後続修正での識別要素の比較" in text:
+                assert images[0][1].name == "joint_01_mixing_retry_01.png"
+                assert copied_scarf in text and "targets_fixed" in text
+                return {"owner_preserved": redraw_regression != "owner",
+                        "targets_fixed": redraw_regression != "mixing"}
+            return base(text, images)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            result = shape_pipeline.run_pipeline(
+                ["--joint=25:麻雀牌,52:麻雀牌", "--rough-count=1", "--skip-canva", "--no-tripo-check", f"--out={tmp}"],
+                generate=generator, vision=vision,
+            )
+            log = json.loads((Path(result["run_dir"]) / "run_meta.json").read_text(encoding="utf-8"))
+        edit, redraw = result["final_retries"]
+        assert [edit["method"], redraw["method"]] == ["mixing_edit", "redraw"]
+        correction = generator.calls[-2]
+        assert correction["references"][0]["path"].name == edit["from"] == "joint_01.png"
+        assert correction["references"][0]["required"] is True
+        assert {ref["owner"] for ref in correction["references"][1:]} == {"25(フィズ)", "52(イツギ)"}
+        assert "52(イツギ) に写った" in correction["prompt"] and "25(フィズ) 自身" in correction["prompt"]
+        assert "スカーフ" in correction["prompt"] and palette not in correction["prompt"]
+
+        accepted = owner_preserved and rest_preserved and verified
+        assert edit["mixing_edit_check"]["accepted"] is accepted
+        assert edit["kept"] == (edit["to"] if accepted else edit["from"])
+        assert redraw["kept"] == edit["kept"] == Path(result["finals"][0]).name
+        if redraw_regression != "shape":
+            assert redraw["mixing_preservation_check"]["accepted"] is False
+        kept_issues = result["issues"][edit["kept"]]
+        assert (copied_scarf in kept_issues) is not accepted
+        assert log["stages"]["stage5"]["retries"] == result["final_retries"]
 
 
 if __name__ == "__main__":

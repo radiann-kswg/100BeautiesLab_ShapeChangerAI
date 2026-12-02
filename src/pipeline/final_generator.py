@@ -7,16 +7,18 @@ Stage 4 の画像を完成画像として使う。Canva の連携が設定され
 
 from __future__ import annotations
 
+import re
 import shutil
-from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from . import laterality
-from .design_reference import Vision
+from beauty_review.final import FinalReview
+
 from ..canva import generate as canva
 from ..utils.provider import GenerationResult, ProviderError
+from . import laterality
+from .design_reference import Vision
 
 Generator = Callable[..., GenerationResult]
 
@@ -39,31 +41,74 @@ RETRY_HEADER = (
     "前回の清書で、次の問題が見つかりました。指摘された部位を直し、正しい輪郭・手足の収まり・番号の個数と位置・部位ごとの配色を保ってください。\n"
 )
 
-@dataclass
-class FinalReview:
-    reasons: list[str] = field(default_factory=list)
-    details: list[str] = field(default_factory=list)
-    counts: Counter[tuple[str, str]] = field(default_factory=Counter)
-    complete: bool = True
-    side_reasons: list[str] = field(default_factory=list)
-
-    def add(self, subject: str, category: str, issue: str) -> None:
-        self.reasons.append(f"{subject}: {issue}" if subject else issue)
-        self.counts[subject, category] += 1
-        if category == "左右反転":
-            self.side_reasons.append(self.reasons[-1])
-
-    def improves(self, original: FinalReview) -> bool:
-        # 57 の真球では、手足の指摘が減ったやり直しで両袖に番号が増えた。
-        return (self.complete and len(self.reasons) < len(original.reasons)
-                and self.counts <= original.counts)
-
-
 Review = Callable[[Path], FinalReview]
+
+
+@dataclass(frozen=True)
+class _MixedItem:
+    issue: str
+    wearer: str
+    owner: str
+    item: str
+
+    @property
+    def preserve_owner(self) -> str:
+        return f"{self.owner} 自身の{self.item}は、元の絵と同じ位置・色・見え方で保つ。"
+
+
+def _mixed_items(report: FinalReview, subject_names: list[str]) -> list[_MixedItem]:
+    """取り違えの指摘から、描かれた側と持ち主を一意に特定できる要素を取り出す。"""
+    names = [name for name in subject_names if subject_names.count(name) == 1]
+    if len(names) < 2 or not report.counts["", "取り違え"]:
+        return []
+    names_pattern = "|".join(re.escape(name) for name in names)
+    pattern = re.compile(rf"({names_pattern})\s*に\s*({names_pattern})\s*の\s*(.+)")
+    items = []
+    for issue in dict.fromkeys(report.reasons):
+        match = pattern.fullmatch(issue.strip())
+        if match and match[1] != match[2]:
+            items.append(_MixedItem(issue, match[1], match[2], match[3]))
+    return items
+
+
+def _check_mixing_preservation(original: Path, candidate: Path, items: list[_MixedItem], vision: Vision,
+                               *, localized: bool, resolved: bool = False) -> dict[str, Any]:
+    """持ち主の要素、取り違えの解消、部分修正の範囲を画像同士で比較する。"""
+    criteria = {
+        "owner_preserved": "挙げた要素が本来の持ち主の側にあった場合はすべて元の形と位置で残り、元から見えない場合は見え方を保ったか。",
+    }
+    if localized or resolved:
+        criteria["targets_fixed"] = "挙げた要素が、誤って描かれていた側にどれも写っていないか。"
+    if localized:
+        criteria["rest_preserved"] = "変更が指摘部位に限られ、それ以外の顔・耳・尾・番号・小物、輪郭、構図、背景が保たれたか。"
+    prompt = "\n".join([
+        "取り違えの部分修正の比較。" if localized else "後続修正での識別要素の比較。",
+        "画像1は採用中の清書、画像2は修正候補。次の指摘について比較する。",
+        *(f"- {item.issue}" for item in items),
+        *(f"{key} は、{description}" for key, description in criteria.items()),
+        f"判定を JSON で返す。項目は {', '.join(criteria)}。判別できないときは null。",
+    ])
+    try:
+        result = vision(prompt, [("採用中の清書", original), ("修正候補", candidate)])
+    except ProviderError as err:
+        return {"accepted": False, "error": str(err)}
+    if not isinstance(result, dict):
+        return {"accepted": False, "error": "画像比較の回答を読み取れません。"}
+    verdict = {key: result.get(key) for key in criteria}
+    return {"accepted": all(value is True for value in verdict.values()), **verdict}
 
 
 def rough_reference(path: Path, role: str = "検査を通ったラフ") -> dict[str, Any]:
     return {"path": path, "rel": path.name, "role": role, "official": False, "kind": "rough"}
+
+
+def _partial_references(image: Path, references: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    original = {**rough_reference(image, "部分修正する清書"), "required": True}
+    return [original, *[ref for ref in references if ref.get("official")]]
+
+
+def _reference_roles(references: list[dict[str, Any]]) -> str:
+    return "\n".join(f"参照{i}: {ref['role']}" for i, ref in enumerate(references, 1))
 
 
 def generate_finals(
@@ -84,12 +129,12 @@ def generate_finals(
     editor: Generator | None = None,
     vision: Vision | None = None,
     allow_mirror: bool = False,
+    joint_subject_names: list[str] | None = None,
 ) -> dict[str, Any]:
     """``{"synth", "canva", "all", "notes", "retries"}`` を返す。``all`` が最終的な完成画像。
 
-    ``review`` を渡すと、清書の描き直しと、採用画像に残った左右の部分修正を各 1 回まで行う。フォールバック画像も検査するが、
-    自動のやり直しは行わない。やり直した絵の指摘が減ったときだけ、そちらを完成画像にする（2026-11-21 の 58 のカードで、
-    同じ指定でも清書ごとに「体がカードになった絵」と「絵の描かれたカード」に分かれた）。
+    ``review`` を渡すと、合同の取り違えの部分修正、清書の描き直し、左右の部分修正をこの順で各 1 回まで行う。
+    フォールバック画像は検査結果だけを記録する。改善を再検査できた候補を採用する。
     """
     stage_dir.mkdir(parents=True, exist_ok=True)
     notes: list[str] = []
@@ -112,35 +157,49 @@ def generate_finals(
 
     for index, image in enumerate(list(synth) if review else []):
         original_review = review(image)
-        issues = original_review.reasons
-        if not issues or not drawn:
+        if not original_review.reasons or not drawn:
             continue
-        categories = {category for _, category in original_review.counts}
-        methods = []
-        if categories != {"左右反転"}:
-            methods.append("redraw")
-        if "左右反転" in categories:
-            methods.append("side_edit")
-        for attempt, method in enumerate(methods, 1):
+        mixed_items = (_mixed_items(original_review, joint_subject_names or [])
+                       if original_review.complete and vision is not None else [])
+        localized_issues = {item.issue for item in mixed_items}
+        keep_owners = [item.preserve_owner for item in mixed_items]
+        redrawn = mixing_resolved = False
+        for method in ("mixing_edit", "redraw", "side_edit"):
             image = synth[index]
-            side_edit = method == "side_edit"
-            issues = original_review.side_reasons if side_edit else original_review.reasons
-            if not issues or (side_edit and not original_review.complete):
-                continue
+            if method == "mixing_edit":
+                if not mixed_items:
+                    continue
+                issues = [item.issue for item in mixed_items]
+                affected = {name for item in mixed_items for name in (item.owner, item.wearer)}
+                retry_refs = _partial_references(image, [ref for ref in references if ref.get("owner") in affected])
+                retry_prompt = "\n".join([
+                    "[取り違えの部分修正]",
+                    "参照1の清書を編集する。以下で誤って写った部位だけを消し、下地を周囲と自然につなぐ。",
+                    *(f"- {item.wearer} に写った{item.owner} の{item.item}だけを消す。" for item in mixed_items),
+                    *keep_owners,
+                    "構図と背景を保ち、指摘部位以外の輪郭・顔・耳・尾・番号・小物は参照1のまま保つ。",
+                    _reference_roles(retry_refs),
+                ])
+                retry_generator, suffix = editor or generator, "mixing_retry"
+            elif method == "redraw":
+                issues = [issue for issue in original_review.reasons if issue not in localized_issues]
+                if not any(issue not in original_review.side_reasons for issue in issues):
+                    continue
+                retry_refs = [*roughs, *references]
+                findings = dict.fromkeys([*issues, *original_review.details, *keep_owners])
+                retry_prompt = RETRY_HEADER + "\n".join(f"- {issue}" for issue in findings) + "\n\n" + header + prompt
+                retry_generator, suffix = generator, "retry"
+                redrawn = True
+            else:
+                issues = original_review.side_reasons
+                if not issues or not original_review.complete:
+                    continue
+                retry_refs = _partial_references(image, references)
+                retry_prompt = "\n".join([laterality.EDIT, _reference_roles(retry_refs), *issues, *keep_owners])
+                retry_generator, suffix = editor or generator, "side_retry" if redrawn else "retry"
+
             entry: dict[str, Any] = {"from": image.name, "reason": issues, "kept": image.name, "method": method}
             retries.append(entry)
-            if side_edit:
-                retry_generator = editor or generator
-                retry_refs = [rough_reference(image, "部分修正する清書"), *[r for r in references if r.get("official")]]
-                retry_refs[0]["required"] = True
-                roles = "\n".join(f"参照{i}: {ref['role']}" for i, ref in enumerate(retry_refs, 1))
-                retry_prompt = "\n".join([laterality.EDIT, roles, *issues])
-            else:
-                retry_generator = generator
-                retry_refs = [*roughs, *references]
-                findings = dict.fromkeys([*issues, *original_review.details])
-                retry_prompt = RETRY_HEADER + "\n".join(f"- {issue}" for issue in findings) + "\n\n" + header + prompt
-            suffix = "retry" if attempt == 1 else "side_retry"
             try:
                 candidates = retry_generator(retry_prompt, references=retry_refs, out_dir=stage_dir,
                                              stem=f"{stem}_{index + 1:02d}_{suffix}", aspect=aspect, count=1).files
@@ -151,17 +210,37 @@ def generate_finals(
                 entry["error"] = str(err)
                 notes.append(f"清書のやり直しに失敗したため、採用中の清書を使います（{image.name}）: {err}")
                 continue
+
             entry["to"] = redo.name
             candidate_review = review(redo)
             improved = candidate_review.improves(original_review)
-            if side_edit:
-                eligible = (improved and original_review.complete and vision is not None
+            if method == "mixing_edit":
+                if improved and not localized_issues.intersection(candidate_review.reasons) and vision is not None:
+                    comparison = _check_mixing_preservation(image, redo, mixed_items, vision, localized=True)
+                else:
+                    comparison = {"accepted": False, "reason": "全員の再検査で取り違えの解消と改善を確認できなかった。"}
+                entry["mixing_edit_check"] = comparison
+                improved = comparison["accepted"]
+            elif method == "side_edit":
+                eligible = (improved and vision is not None
                             and not any(category == "左右反転" for _, category in candidate_review.counts))
                 comparison = (laterality.check_edit(image, redo, issues, vision, allow_mirror=allow_mirror)
                               if eligible else {"accepted": False})
                 entry["side_edit_check"] = comparison
                 improved = comparison["accepted"]
+
+            if method != "mixing_edit" and improved and mixed_items and vision is not None:
+                if mixing_resolved and localized_issues.intersection(candidate_review.reasons):
+                    comparison = {"accepted": False, "reason": "解消した取り違えが再検査で見つかった。"}
+                else:
+                    comparison = _check_mixing_preservation(
+                        image, redo, mixed_items, vision, localized=False, resolved=mixing_resolved,
+                    )
+                entry["mixing_preservation_check"] = comparison
+                improved = comparison["accepted"]
+
             if improved:
+                mixing_resolved = mixing_resolved or method == "mixing_edit"
                 synth[index] = redo
                 entry["kept"] = redo.name
                 original_review = candidate_review
