@@ -61,7 +61,7 @@ from .design_reference import Confirm, ReferenceCancelled, Vision, observation_b
 from beauty_review.measure import joint_tail_counts, measure
 
 from . import laterality
-from .final_generator import JOINT_HEADER, SINGLE_HEADER, FinalReview, generate_finals, rough_reference
+from .final_generator import JOINT_HEADER, SINGLE_HEADER, FinalReview, generate_finals, rough_guide
 from .input_images import for_stage
 from .prompt_builder import ITERATE_ROLE, LAYOUT_ASPECT, LAYOUTS, build_joint_prompt, build_prompt
 
@@ -105,10 +105,12 @@ def _with_fallback(primary: Generator, backup: Generator) -> Generator:
 
 
 def _provider(name: str) -> tuple[Generator, Generator, str]:
-    """(描く生成器, ラフを起点に直す生成器, 記録するモデル名) を返す。
+    """(清書を描く生成器, ラフを描いて直す生成器, 記録するモデル名) を返す。
 
-    ``mixed`` は GeneratorsAI の分担にそろえる: ラフ・作り直し・清書は Gemini、Stage 4 の部分修正と
-    加筆の起点の編集（--quick の改稿）は GPT Image。GPT Image が失敗したら Gemini で直す。
+    ``mixed`` は、ラフ（Stage 3）・Stage 4 の作り直しと部分修正・加筆の起点の編集（--quick の改稿）を GPT Image、
+    清書とその描き直し・部分修正（Stage 5）を Gemini が描く。GPT Image が失敗したら Gemini で描く。
+    2026-12-02 に同じ指示で描き比べ、GPT で見比べた結果による: ラフの役目である形は GPT Image のほうが正確で、
+    完成画像を GPT Image で編集すると線と塗りが清書と揃わなかった。
     """
     from ..gemini import generate as gemini
     if name == "gemini":
@@ -117,7 +119,7 @@ def _provider(name: str) -> tuple[Generator, Generator, str]:
     if name == "openai":
         return openai.generate_images, openai.generate_images, openai.resolve_model()
     return (gemini.generate_images, _with_fallback(openai.generate_images, gemini.generate_images),
-            f"{gemini.resolve_model()} + {openai.resolve_model()}（修正）")
+            f"{gemini.resolve_model()}（清書） + {openai.resolve_model()}（ラフと修正）")
 
 
 def _locate(raw: str, output_base: Path, flag: str = "--ref") -> Path:
@@ -797,7 +799,7 @@ def execute(
     続行可否を返す関数（既定は端末で尋ねる）。``on_stage`` は Stage 3・4 の完了通知。
     """
     args = plan.args
-    generator, editor, model = (generate, generate, "injected") if generate else _provider(args.provider)
+    generator, rougher, model = (generate, generate, "injected") if generate else _provider(args.provider)
     if vision is None:
         from ..openai import vision as vision_module
         vision, vision_model = vision_module.ask_json, vision_module.resolve_model()
@@ -881,7 +883,7 @@ def execute(
             if plan.iteration:
                 prompt = QUICK_EDIT_HEADER + prompt
             (run_dir / "prompt.txt").write_text(prompt, encoding="utf-8")
-            result = (editor if plan.iteration else generator)(prompt, references=references, out_dir=run_dir,
+            result = (rougher if plan.iteration else generator)(prompt, references=references, out_dir=run_dir,
                                                                stem=stem, aspect=plan.aspect, count=args.count)
             missing = args.count - len(result.files)
             return finish("partial" if missing > 0 else "ok", result.files,
@@ -908,9 +910,9 @@ def execute(
 
             rough_references = for_stage(subject.references, 3)
             print(f"[INFO] Stage 3: {name} のラフを {plan.rough_count} 枚生成します。")
-            rough = generator(compose(rough_references), references=rough_references, out_dir=root / "stage3_rough",
-                              stem="rough", aspect=LAYOUT_ASPECT[args.layout], count=plan.rough_count)
-            model, api_mode = rough.model, rough.api_mode
+            rough = rougher(compose(rough_references), references=rough_references, out_dir=root / "stage3_rough",
+                            stem="rough", aspect=LAYOUT_ASPECT[args.layout], count=plan.rough_count)
+            rough_model, api_mode = rough.model, rough.api_mode
             notify("stage3", rough.files)
 
             print(f"[INFO] Stage 4: {name} のラフを検査します。")
@@ -918,7 +920,7 @@ def execute(
                 rough.files, compose=compose, character=subject.character, spec=subject.spec, layout=args.layout,
                 amount=args.amount, design=design, references=rough_references,
                 stage_dir=root / "stage4_correct", aspect=LAYOUT_ASPECT[args.layout],
-                generator=generator, editor=editor, vision=vision, allow_mirror=allow_mirror,
+                generator=rougher, editor=rougher, vision=vision, allow_mirror=allow_mirror,
             )
             rough_findings.update(stage4["remaining"])
             notify("stage4", stage4["all"])
@@ -932,8 +934,9 @@ def execute(
                                      "log": (root / "stage4_correct" / "analysis_log.json")
                                      .relative_to(run_dir).as_posix()})
 
+        guide_dir = run_dir / "stage5_final" / "rough_guides"
         if plan.joint:
-            roughs = [rough_reference(images[0], f"検査を通ったラフ: {subject.character['name_ja']}")
+            roughs = [rough_guide(images[0], guide_dir, f"検査を通ったラフ: {subject.character['name_ja']}")
                       for subject, _, images, _ in best]
             references = _joint_references(plan, final=True)
             final_prompt = _build_joint_prompt(
@@ -942,13 +945,13 @@ def execute(
             header = JOINT_HEADER
             title = "ShapeChange " + " + ".join(subject.character["name_ja"] for subject in plan.subjects)
         else:
-            roughs = [rough_reference(path) for path in best[0][2][:2]]
+            roughs = [rough_guide(path, guide_dir) for path in best[0][2][:2]]
             references, header = for_stage(first.references, 5), SINGLE_HEADER
             final_prompt = best[0][3](roughs + references)
             title = (f"ShapeChange {first.character['name_ja']} "
                      + (f"Object {first.spec['name_ja']}" if is_object(first.spec) else f"Mode {first.spec['mode']:02d}"))
         corrections = [f"- 参照{i}: {issue}" for i, ref in enumerate(roughs, 1)
-                       for issue in rough_findings.get(ref["path"], [])]
+                       for issue in rough_findings.get(ref["source"], [])]
         if corrections:
             final_prompt += "\n\n[参照ラフに残った指摘 — 清書で直す部位]\n" + "\n".join(corrections)
         (run_dir / "prompt.txt").write_text(final_prompt, encoding="utf-8")
@@ -1010,7 +1013,7 @@ def execute(
             roughs, header=header, prompt=final_prompt, references=references,
             stage_dir=run_dir / "stage5_final", stem=stem, aspect=plan.aspect, count=args.count,
             generator=generator, skip_canva=args.skip_canva, title=title,
-            editor=editor, vision=vision, fallback_to_rough=not plan.joint, review=joint_review if plan.joint else review,
+            vision=vision, fallback_to_rough=not plan.joint, review=joint_review if plan.joint else review,
             allow_mirror=allow_mirror, joint_subject_names=names if plan.joint else None,
         )
     except ReferenceCancelled as err:
@@ -1071,7 +1074,8 @@ def execute(
             [(subject.character["name_ja"], subject.spec, files[0]) for subject, _, files, _ in best] if plan.joint else [])
     # 指摘が残った完成画像は、完成画像として返しつつ ok と分ける（一覧だけで気付けるように）
     return finish("partial" if errors else "ok_with_issues" if issues else "ok", finals, errors,
-                  {"model": model, "api_mode": api_mode, "stages": stages, "issues": issues,
+                  {"model": stage5["model"] or rough_model, "rough_model": rough_model, "api_mode": api_mode,
+                   "stages": stages, "issues": issues,
                    "design_observations": {subject.key: block for subject, block, _, _ in best if block}})
 
 

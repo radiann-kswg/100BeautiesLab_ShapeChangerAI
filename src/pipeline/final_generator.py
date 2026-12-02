@@ -1,6 +1,7 @@
 """pipeline/final_generator.py — Stage 5: 清書と Canva 仕上げ。
 
-Stage 4 を通ったラフ（単体は上位 2 枚、合同は各キャラクター 1 枚）と公式画像を参照に、完成画像を清書する。清書に失敗したら
+Stage 4 を通ったラフ（単体は上位 2 枚、合同は各キャラクター 1 枚。色を抜いて形と構図だけを渡す）と公式画像を参照に、
+完成画像を清書する。清書に失敗したら
 Stage 4 の画像を完成画像として使う。Canva の連携が設定されていれば、完成画像を Canva の
 デザインにして書き出す（省略可）。
 """
@@ -22,16 +23,20 @@ from .design_reference import Vision
 
 Generator = Callable[..., GenerationResult]
 
+#: ラフは色を抜いて渡す。2026-12-02 の 4 件を GPT で見比べたところ、清書は公式画像ではなくラフの線と塗りを引き継ぎ、
+#: 作風が公式から離れていた。ラフからは形・構図・ポーズだけを借り、線と塗りと配色は公式画像から取る
+_ROUGH_USE = ("ラフは色を抜いた白黒で、借りるのは形状・構図・ポーズだけです。線の太さと強弱、影と塗り、配色は"
+              "ラフから写さず、公式画像に合わせます。")
 SINGLE_HEADER = (
     "[清書の依頼]\n"
     "先頭の参照は、清書用に選んだラフです。ラフの良い点を統合して、1 枚の完成イラストとして清書してください。\n"
-    "形状とキャラクターの識別特徴は下の作画指定を守り、線と塗りは公式画像に合わせます。"
+    "形状とキャラクターの識別特徴は下の作画指定を守ります。" + _ROUGH_USE +
     "ラフに残っている崩れや余計な要素は引き継がないでください。\n\n"
 )
 JOINT_HEADER = (
     "[清書の依頼]\n"
     "先頭の参照は、キャラクターごとに選んだ清書用のラフです。それぞれの形状と識別特徴を保ったまま、"
-    "全員を 1 枚の完成イラストに描いてください。線と塗りは公式画像に合わせます。"
+    "全員を 1 枚の完成イラストに描いてください。" + _ROUGH_USE +
     "ラフに残っている崩れや余計な要素は引き継がないでください。\n\n"
 )
 
@@ -102,6 +107,23 @@ def rough_reference(path: Path, role: str = "検査を通ったラフ") -> dict[
     return {"path": path, "rel": path.name, "role": role, "official": False, "kind": "rough"}
 
 
+def rough_guide(path: Path, out_dir: Path, role: str = "検査を通ったラフ") -> dict[str, Any]:
+    """清書に渡すラフを、色を抜いた複製にして参照にする。``source`` に元のラフを残す（指摘の照合と代替の完成画像用）。
+
+    画像として開けないラフは色を抜けないので、元のまま渡す（清書を止めるより、作風の差が残るほうを選ぶ）。
+    """
+    from .input_images import _grayscale
+
+    try:
+        data = _grayscale(path.read_bytes())
+    except Exception:  # noqa: BLE001 — Pillow が開けない画像は種類を問わず元のまま使う
+        return {**rough_reference(path, role), "source": path}
+    out_dir.mkdir(parents=True, exist_ok=True)
+    gray = out_dir / f"{path.parent.parent.name}_{path.stem}_gray.png"
+    gray.write_bytes(data)
+    return {**rough_reference(gray, f"{role}（色を抜いた白黒。形と構図だけを借りる）"), "source": path}
+
+
 def _partial_references(image: Path, references: list[dict[str, Any]]) -> list[dict[str, Any]]:
     original = {**rough_reference(image, "部分修正する清書"), "required": True}
     return [original, *[ref for ref in references if ref.get("official")]]
@@ -126,7 +148,6 @@ def generate_finals(
     title: str,
     fallback_to_rough: bool = True,
     review: Review | None = None,
-    editor: Generator | None = None,
     vision: Vision | None = None,
     allow_mirror: bool = False,
     joint_subject_names: list[str] | None = None,
@@ -135,22 +156,25 @@ def generate_finals(
 
     ``review`` を渡すと、合同の取り違えの部分修正、清書の描き直し、左右の部分修正をこの順で各 1 回まで行う。
     フォールバック画像は検査結果だけを記録する。改善を再検査できた候補を採用する。
+    部分修正も清書と同じ ``generator`` で描く。完成画像を別の画像モデルで編集すると作風が変わるため
+    （2026-12-02、mixed で GPT Image が清書を編集して線と塗りが清書と揃わなかった）。
     """
     stage_dir.mkdir(parents=True, exist_ok=True)
     notes: list[str] = []
     retries: list[dict[str, Any]] = []
-    drawn = True
+    drawn, model = True, None
     try:
-        synth = generator(
+        result = generator(
             header + prompt, references=[*roughs, *references],
             out_dir=stage_dir, stem=stem, aspect=aspect, count=count,
-        ).files
+        )
+        synth, model = result.files, result.model
     except ProviderError as err:
         if not fallback_to_rough:
             raise
         notes.append(f"清書に失敗したため、Stage 4 の画像を完成画像にしました: {err}")
         synth, drawn = [], False
-        for index, source in enumerate((Path(ref["path"]) for ref in roughs[:count]), start=1):
+        for index, source in enumerate((Path(ref.get("source", ref["path"])) for ref in roughs[:count]), start=1):
             target = stage_dir / f"{stem}_{index:02d}{source.suffix}"
             shutil.copyfile(source, target)
             synth.append(target)
@@ -180,7 +204,7 @@ def generate_finals(
                     "構図と背景を保ち、指摘部位以外の輪郭・顔・耳・尾・番号・小物は参照1のまま保つ。",
                     _reference_roles(retry_refs),
                 ])
-                retry_generator, suffix = editor or generator, "mixing_retry"
+                retry_generator, suffix = generator, "mixing_retry"
             elif method == "redraw":
                 issues = [issue for issue in original_review.reasons if issue not in localized_issues]
                 if not any(issue not in original_review.side_reasons for issue in issues):
@@ -196,7 +220,7 @@ def generate_finals(
                     continue
                 retry_refs = _partial_references(image, references)
                 retry_prompt = "\n".join([laterality.EDIT, _reference_roles(retry_refs), *issues, *keep_owners])
-                retry_generator, suffix = editor or generator, "side_retry" if redrawn else "retry"
+                retry_generator, suffix = generator, "side_retry" if redrawn else "retry"
 
             entry: dict[str, Any] = {"from": image.name, "reason": issues, "kept": image.name, "method": method}
             retries.append(entry)
@@ -272,4 +296,4 @@ def generate_finals(
             selected.append(image)
     for note in notes:
         print(f"[INFO] Stage 5: {note}")
-    return {"synth": synth, "canva": exported, "all": selected, "notes": notes, "retries": retries}
+    return {"synth": synth, "canva": exported, "all": selected, "notes": notes, "retries": retries, "model": model}
