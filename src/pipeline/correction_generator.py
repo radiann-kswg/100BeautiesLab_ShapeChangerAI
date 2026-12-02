@@ -84,9 +84,15 @@ def _marking_text(character: dict[str, Any]) -> str:
 
 
 def _hidden_number(character: dict[str, Any]) -> bool:
-    """設定で番号が隠れている（ふだん見えない）子か。58 の肩の番号など。"""
-    return any("numbermark" in line.lower() and ("hidden" in line.lower() or "not visible" in line.lower())
-               for line in character.get("appearance_details") or [])
+    """設定で番号が隠れている（ふだん見えない）子か。58 の肩の番号など。
+
+    番号の記述がすべて「not visible」のときだけ隠れているとする。「may be hidden」「sometimes hidden」
+    「partially hidden / obscured」は小物や上着で一部や時々隠れるだけで、番号は描く。"hidden" の語だけで
+    判定すると、25 のコアフォルダの番号を Stage 4 が消し、清書が反対の側に描き足していた（2026-12-02）。
+    28 のように肩は見えなくても胸は見える子は、隠れているとしない。
+    """
+    lines = [line.lower() for line in character.get("appearance_details") or [] if "numbermark" in line.lower()]
+    return bool(lines) and all("not visible" in line for line in lines)
 
 
 #: 閉じた目は、瞳の色の欠落に数えさせない。gpt-6.2-sol は、眠って目を閉じた子を 5 枚とも「瞳の欠落」と数えた
