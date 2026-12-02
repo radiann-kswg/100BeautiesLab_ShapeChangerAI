@@ -294,7 +294,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--skip-canva", action="store_true", help="Stage 5 の Canva 仕上げを省く")
     run.add_argument("--tripo-check", action=argparse.BooleanOptionalAction, default=True,
                      help="完成画像を Tripo で 3D にし、収納・非表示の手足が形の外へ出ていないかを記録する"
-                          "（合同も清書単位。1 枚 20 クレジット前後・2 分ほど。やり直しには使わない）")
+                          "（合同も清書単位。H3.1 のテクスチャなしで 1 枚 $0.20（公表料金）、所要時間は未測定。やり直しには使わない）")
     run.add_argument("--revisions", default="", help="再生成で変えた点（; 区切り）")
     run.add_argument("--retry-of", default="", help="再生成元の実行フォルダー（記録用）")
     run.add_argument("--overrides", default="", help=argparse.SUPPRESS)   # 改稿で上書きした指定（記録用。コネクタが渡す）

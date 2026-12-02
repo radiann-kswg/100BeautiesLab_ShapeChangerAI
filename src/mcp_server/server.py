@@ -80,7 +80,7 @@ _PROVIDER = ("画像モデル。mixed（既定。ラフと清書は Gemini、Sta
 ImageRole = Literal["base", "markup", "composition", "reference", "object"]
 Provenance = Literal["own_generated", "own_work", "own_photo", "cc0", "public_domain"]
 _TRIPO_CHECK = ("true にすると、完成画像を Tripo で 3D にし、収納・非表示の手足が形の外へ出ていないかを記録する"
-                "（合同は清書1枚を1回3D化し、対象ごとに照合。1 枚 20 クレジット前後・2 分ほど。記録だけで、やり直しには使わない）")
+                "（合同は清書1枚を1回3D化し、対象ごとに照合。H3.1 のテクスチャなしで 1 枚 $0.20（公表料金）、所要時間は未測定。記録だけで、やり直しには使わない）")
 _DRY_RUN = "true にすると生成せず、プロンプトと役割の付いた画像の一覧を返す（画像の生成は呼ばない）。生成の前に必ず確かめる"
 _WRITE = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True}
 _READ = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 from pathlib import Path
 from typing import Any, Callable
 
@@ -16,8 +17,9 @@ from PIL import Image
 from ..pipeline.design_reference import Vision
 from ..utils.provider import ProviderError
 
-# テクスチャなしの v2.5 が安く速い（1 件 20 クレジット前後、75〜100 秒）。形を見るだけなので色は要らない
-MODEL = "v2.5-20250123"
+# H3.1（#39）。旧 v2.5-20250123 は 2026-12-01 に廃止され、400 / 2015 で断られる。形を見るだけなのでテクスチャなし
+# （公表料金は 1 回 $0.20、所要時間は未測定）。廃止済みの旧モデルや別モデルへの自動フォールバックはしない（再送・重複課金になる）
+MODEL = "v3.1-20260211"
 _LIMB_NAMES = {"arms": "腕", "legs": "脚"}
 _EXPECT = {"fold": "胴体へ収納（形の面に袖・手や靴底が色として見えるだけ）", "hide": "描かない"}
 
@@ -42,8 +44,8 @@ def build_3d(image: Path, out_dir: Path) -> dict[str, Any]:
                 raise ProviderError(f"Tripo の残高を確認できません ({type(err).__name__})") from err
             if wallet.balance < 20:
                 raise ProviderError("Tripo の利用可能残高が3D検査1回に必要な20クレジット未満です。")
-            task_id = await client.image_to_model(str(image), model_version=MODEL, texture=False, pbr=False,
-                                                  orientation="align_image")
+            # H 系ではテクスチャなしの align_image が効かないので向きは指定しない。正面が原画と合う前提は置かない
+            task_id = await client.image_to_model(str(image), model_version=MODEL, texture=False, pbr=False)
             task = await client.wait_for_task(task_id, polling_interval=5, timeout=600)
             if task.status != TaskStatus.SUCCESS:
                 raise ProviderError(f"Tripo のタスク {task_id} が {task.status} で終わりました: {task.error_msg}")
@@ -79,11 +81,16 @@ def _limbs(spec: dict[str, Any]) -> dict[str, str]:
             if limb in _LIMB_NAMES and choice in _EXPECT}
 
 
+def _reason(err: Exception) -> str:
+    """例外の文面には署名付き URL が混じりうるので、記録に残す前に伏せる。"""
+    return re.sub(r"https?://\S+", "<URL>", str(err)) or type(err).__name__
+
+
 def _preview(image: Path, out_dir: Path, build: Build3D | None) -> dict[str, Any]:
     try:
         made = (build or build_3d)(image, out_dir)
-    except Exception as err:  # noqa: BLE001 — 構造の確認で完成画像を失わない
-        return {"skipped": True, "error": f"Tripo で 3D にできませんでした: {err}"}
+    except Exception as err:  # noqa: BLE001 — 構造の確認で完成画像を失わない。廃止・タイムアウトも未確認として記録する
+        return {"skipped": True, "error": f"Tripo で 3D にできませんでした: {_reason(err)}"}
     if not made.get("preview"):
         return {"skipped": True, "task_id": made.get("task_id"), "error": "Tripo がプレビュー画像を返しませんでした。"}
     return {"task_id": made["task_id"], "preview": made["preview"]}
