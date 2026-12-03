@@ -1,7 +1,7 @@
 # 100BeautiesLab_ShapeChangerAI — Python dependencies
 
 # Shared illustration inspection rules
-beauty-review @ https://github.com/radiann-kswg/100BeautiesLab_VisionReview/archive/9b8206ce3fe8d1641029f2e131e0077f5a19bd5e.zip
+beauty-review @ https://github.com/radiann-kswg/100BeautiesLab_VisionReview/archive/f897a76f737eb41456f1a1e19ea122e6ef4ff1e7.zip
 
 # Gemini (Nano Banana)
 google-genai>=1.0.0
