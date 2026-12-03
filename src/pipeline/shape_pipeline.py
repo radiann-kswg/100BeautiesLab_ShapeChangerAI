@@ -923,7 +923,7 @@ def execute(
             print(f"[INFO] Stage 2: {name} の公式設定画を観察します。")
             design = observe_design(subject.character, subject.references, root / "stage2_reference",
                                     vision=vision, confirm=confirm)
-            block = observation_block(design)
+            block = observation_block(design, subject.character)
             designs[subject.key] = design
 
             def compose(refs: list[dict[str, Any]], subject=subject, block=block) -> str:

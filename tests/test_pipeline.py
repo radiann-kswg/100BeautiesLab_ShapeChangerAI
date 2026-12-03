@@ -706,6 +706,18 @@ def test_observation_failure_needs_explicit_approval():
             assert code == 0 and state["status"] == "fallback_approved" and meta["stages"]["stage2"][0]["fallback"]
 
 
+def test_one_sided_observations_bring_the_side_rule_even_without_sides_in_the_database():
+    # DB に左右の記述が無い 36 は、観察の「右耳が高い・左側に編み込み」だけが渡り、合同の清書で鏡写しになった
+    plain = {"appearance_details": ["狐耳", "尾は 6 本"]}
+    one_sided = {"observations": ["頭頂の左右に狐耳があり、キャラクターの右耳の先端が左耳より高い"]}
+    block = design_reference.observation_block(one_sided, plain)
+    assert "[左右の基準]" in block and "本人の右側（右腕・右耳など）は画面の左側" in block
+    # 両側の言い方だけなら足さない。DB に左右の記述がある子は side_lines が足すので重ねない
+    assert "[左右の基準]" not in design_reference.observation_block(
+        {"observations": ["瞳は左右ともピンク", "頭頂の左右に耳"]}, plain)
+    assert "[左右の基準]" not in design_reference.observation_block(one_sided, {"appearance_details": ["right armband"]})
+
+
 def test_failed_inspection_and_failed_synthesis_are_recorded_not_hidden():
     generator = _FakeGenerator(fail_on="[清書の依頼]")
     vision = _fake_vision([ProviderError("vision down"), _OK])

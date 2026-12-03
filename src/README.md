@@ -14,7 +14,7 @@
 
 寸法はこのリポジトリへ写さず、実行のたびにシェーダーから読む。シェーダーの記述が変わって読めなくなった場合は、古い値で続けずエラーで止まる。読むのはこの 2 ファイルだけ。
 
-外見の要約は、CreationsDB の構造再同期で更新される `ai_hints.forms.<形態>.ai_tags` を優先する。タグがない場合だけ `silhouette_notes.body_description`・`attached_items` と `outfit_features` を使う。手書きの旧説明を新しいタグへ混ぜない。`negative_visuals` は `negative_keywords` とともに生成時に避ける要素へ渡すが、正のタグと同じ項目（前後の空白・大小文字は無視）は除外する。`AppearanceDetail.Laterality` の左右はキャラクター本人の身体が基準で、配色の `Note_EN` / `Note_JP`（色を使う部位や条件の注記）もプロンプト・観察・検査に残す。
+外見の要約は、CreationsDB の構造再同期で更新される `ai_hints.forms.<形態>.ai_tags` を優先する。タグがない場合だけ `silhouette_notes.body_description`・`attached_items` と `outfit_features` を使う。手書きの旧説明を新しいタグへ混ぜない。`negative_visuals` は `negative_keywords` とともに生成時に避ける要素へ渡すが、正のタグと同じ項目（前後の空白・大小文字は無視）は除外する。`AppearanceDetail.Laterality` の左右はキャラクター本人の身体が基準で、DB に左右の記述がある子と、Stage 2 の観察に片側だけの特徴（「右耳の先端が高い」など）が出た子のプロンプトに `[左右の基準]`（正面図では本人の右が画面の左。鏡写しにしない）を足す。配色の `Note_EN` / `Note_JP`（色を使う部位や条件の注記）もプロンプト・観察・検査に残す。
 
 共通・形態別の AIHints から要約へ取り込むリストでは、`TODO:` で始まる未記入項目（先頭の空白・大小文字は無視）を除外する。原典や manifest の内容は変更しない。
 

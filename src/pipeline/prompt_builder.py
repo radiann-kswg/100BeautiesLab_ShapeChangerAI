@@ -154,15 +154,20 @@ def side_lines(character: dict[str, Any]) -> list[str]:
     fields = ("identity_tags", "silhouette_features", "form_features", "attached_items", "appearance_details")
     if not any(_SIDED.search(text) for field in fields for text in character.get(field) or []):
         return []
-    return [
-        "- 左右はすべてキャラクター本人の左右。正面や斜め前から見た図では、本人の右側（右腕・右耳など）は画面の左側に、"
-        "本人の左側は画面の右側に来る。背面から見た図では逆になる。",
-        "- 片側だけの特徴（腕章・番号・髪の結び目・片耳の模様など）は、参照画像と同じ側の体に描く。鏡写しにしない。",
-        "Left and right always mean the character's own left and right. In front and three-quarter front views the"
-        " character's right side appears on the LEFT of the image and the left side on the right; in back views it is"
-        " the other way round. Put one-sided features on the same side of the body as in the references; never mirror"
-        " them.",
-    ]
+    return list(SIDE_RULE)
+
+
+#: 左右の基準。DB に左右の記述がある子（side_lines）と、公式設定画の観察に片側だけの特徴が出た子
+#: （design_reference.observation_block）に足す
+SIDE_RULE = (
+    "- 左右はすべてキャラクター本人の左右。正面や斜め前から見た図では、本人の右側（右腕・右耳など）は画面の左側に、"
+    "本人の左側は画面の右側に来る。背面から見た図では逆になる。",
+    "- 片側だけの特徴（腕章・番号・髪の結び目・片耳の模様など）は、参照画像と同じ側の体に描く。鏡写しにしない。",
+    "Left and right always mean the character's own left and right. In front and three-quarter front views the"
+    " character's right side appears on the LEFT of the image and the left side on the right; in back views it is"
+    " the other way round. Put one-sided features on the same side of the body as in the references; never mirror"
+    " them.",
+)
 
 
 def object_surface_rules(character: dict[str, Any]) -> list[str]:
