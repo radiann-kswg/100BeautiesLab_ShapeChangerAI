@@ -29,11 +29,19 @@ Generator = Callable[..., GenerationResult]
 _ROUGH_USE = ("色付きのラフは作風が公式に近いと判定済みで、形状・構図・ポーズと描き込み（装飾・模様・部位ごとの配色の位置）を"
               "借ります。役割に「白黒」とあるラフから借りるのは形状・構図・ポーズだけです。どちらの場合も、線の太さと強弱、"
               "影と塗り、配色は公式画像に合わせます。")
+#: 部位が形のどの面にあるかを保たせる。合同（下の _JOINT_ORIENTATION）に加え、単体の 333 の長箱（2026-12-03）でも、
+#: ラフで顔の上にあった両耳が清書で短辺へ移り、ラフに無い靴が箱から出た
+_KEEP_SURFACES = (
+    "顔・耳・前髪・番号・収納した手足の模様は、ラフで形のどの面にあるかを保ちます。"
+    "場面に合わせて部位を形の別の面へ移したり、収納した手足を立体の腕や脚に戻したりしません。\n"
+    "Keep the face, ears, fringe, number and stowed-limb patterns on the same surface of the shape as in the rough;"
+    " do not move them to another surface or turn stowed limbs back into solid arms or legs to fit the scene.\n"
+)
 SINGLE_HEADER = (
     "[清書の依頼]\n"
     "先頭の参照は、清書用に選んだラフです。ラフの良い点を統合して、1 枚の完成イラストとして清書してください。\n"
     "形状とキャラクターの識別特徴は下の作画指定を守ります。" + _ROUGH_USE +
-    "ラフに残っている崩れや余計な要素は引き継がないでください。\n\n"
+    "ラフに残っている崩れや余計な要素は引き継がないでください。\n" + _KEEP_SURFACES + "\n"
 )
 #: 合同では、ラフの向きと、部位が形のどの面にあるかを保たせる。36 と 63 の合同（2026-12-03）では、36 をソファの画面左に
 #: 置いた清書が体ごと左右を反転し、耳下の毛束が画面左へ移った（2 回）。「ぶつかるときは置き場所の左右を入れ替える」を足すと
@@ -41,12 +49,9 @@ SINGLE_HEADER = (
 #: 余地を与えると部位の割り当てごと組み直されるので、置き場所には触れず、面の割り当てを保たせる
 _JOINT_ORIENTATION = (
     "各キャラクターはラフの左右の向きのまま描きます。ラフで体の画面右側にある片側だけの特徴（髪の束・尾のまとまり・リボンなど）は、"
-    "清書でもその子の体の画面右側に描きます。顔・耳・前髪・番号・収納した手足の模様は、ラフで形のどの面にあるかを保ちます。"
-    "場面に合わせて部位を形の別の面へ移したり、収納した手足を立体の腕や脚に戻したりしません。\n"
+    "清書でもその子の体の画面右側に描きます。\n"
     "Keep each character facing the same way as in its rough: a one-sided feature on the image-right of the body in"
-    " the rough stays on the image-right of that body. Keep the face, ears, fringe, number and stowed-limb patterns on"
-    " the same surface of the shape as in the rough; do not move them to another surface or turn stowed limbs back"
-    " into solid arms or legs to fit the scene.\n"
+    " the rough stays on the image-right of that body.\n" + _KEEP_SURFACES
 )
 JOINT_HEADER = (
     "[清書の依頼]\n"

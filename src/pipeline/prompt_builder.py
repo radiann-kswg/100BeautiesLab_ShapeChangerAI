@@ -675,12 +675,16 @@ def build_joint_prompt(
             "[構図: 場面に溶け込む]",
             f"- {len(subjects)} 体を、[場面] の中に溶け込ませて描く。置き方と、キャラクターどうし・場面の物との関係は [場面] の指定に従う。",
             "- 1 体につき、変わった姿を 1 つだけ描く。表と裏、別の角度を、別の物として並べない。",
-            "- 場面の物やほかのキャラクターに一部が隠れてよい。隠れてよいのは輪郭の 3 分の 1 くらいまでで、見分ける手がかりは隠さない。",
+            "- 場面の物やほかのキャラクターに一部が隠れてよい。隠れてよいのは輪郭の 3 分の 1 くらいまでで、見分ける手がかり（とくに顔と耳）は隠さない。",
+            # 36 が 63 のソファに座る合同（2026-12-03 の 051403）で、36 が座面の中央に座り、背もたれの 63 の顔と耳を覆った。
+            # 「見分ける手がかりは隠さない」だけでは止まらなかったので、覆ってはいけない部位と、覆いやすい関係を名指しする
+            "- ほかの子の上に座る・載る子は、下の子の顔と耳を覆わない位置に描く。",
             "- 大きさの関係は [場面] に従う。形状の子は自分の縦横比と厚みを、物になった子はその物として自然な比率を守る。",
             "- 影や映り込みは、場面に合うものだけを描く。",
             f"Blend all {len(subjects)} transformed characters into the scene as described, one figure each. They may"
             " overlap the scene's objects or each other by up to about a third of their outline, but never hide the"
-            " identifying cues.",
+            " identifying cues, especially faces and ears. A character sitting or resting on another must not cover"
+            " that character's face or ears.",
         ])
     else:
         sizes = ("- 形状の子は寸法（cm）の比を守り、物になった子はその物として自然な大きさにする。" if len(kinds) > 1

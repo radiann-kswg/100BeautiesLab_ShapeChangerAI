@@ -625,6 +625,8 @@ def test_final_with_a_shape_issue_is_redrawn_once_and_the_better_one_is_kept():
     retry_call = generator.calls[-1]
     assert len(generator.calls) == 3 and retry_call["prompt"].startswith("[清書のやり直し]")
     assert "- 絵の描かれた板: カードに全身の絵が描かれている" in retry_call["prompt"] and "[清書の依頼]" in retry_call["prompt"]
+    # 単体の清書でも、部位が形のどの面にあるかを保たせる（333 の長箱で、耳が短辺へ移り、靴が箱から出た）
+    assert "形のどの面にあるかを保ちます" in retry_call["prompt"]
     assert "やり直しの対象の指摘があったため清書をやり直しました" in out
 
     # やり直しても指摘が減らなければ、最初の清書を完成画像のままにする。やり直しは 1 回だけ
