@@ -1443,3 +1443,28 @@ def test_declared_no_number_form_draws_no_number():
     assert not correction_generator._hidden_number(summarize_character(find_character(badge="333"), "humanoid"))
     ja, en = prompt_builder._number_rule({"cues": ["palette"]}, "形状の表面")
     assert "この形態では番号の印字なし" in ja and "no number marking in this form" in en
+
+
+def test_number_cue_is_dropped_for_a_form_without_number():
+    """番号の印字が無い形態の子は、番号を手がかりに選んでも外す。描かせない番号を検査が求めない（PR #54 のレビュー）。"""
+    plain = shape_pipeline.preview(["--badge", "58", "--form", "corefolder", "--mode", "4", "--cues", "face,number"])
+    assert any("手がかりから「番号・紋章」を外しました" in w for w in plain["warnings"])
+    assert "読める位置に、設定の字形のまま残す" not in plain["subjects"][0]["prompt"]
+    assert "この形態では番号の印字なし" in plain["subjects"][0]["prompt"]
+    # 検査も「無ければ missing」を求めず、描かれた番号は消させる
+    from src.shape import cues as cue_rules
+    from src.utils.dataset import find_character, summarize_character
+    character = summarize_character(find_character(badge="58"), "corefolder")
+    spec = cue_rules.drop_absent_number({"cues": ["face", "number"], "warnings": []}, character)
+    assert spec["cues"] == ["face"]
+    assert "無ければ missing に入れる" not in correction_generator._cue_lines(spec)
+    result = {key: [] for key in ("violations", "composition_issues", "tail_counts")}
+    correction_generator._measured_issues(
+        {"tail_tips": [], "figure_count": 1, "numbers": [{"text": "58", "position": "胸"}]}, character, result, spec)
+    assert any("番号を消す" in v for v in result["violations"])
+    # 番号だけを選んでいたら、既定の手がかりに戻す
+    only = cue_rules.drop_absent_number({"cues": ["number"], "warnings": []}, character)
+    assert only["cues"] == cue_rules.default_cues(only)
+    # 番号のある形態の子は、選んだとおり残る
+    shown = summarize_character(find_character(badge="57"), "corefolder")
+    assert cue_rules.drop_absent_number({"cues": ["number"], "warnings": []}, shown) == {"cues": ["number"], "warnings": []}

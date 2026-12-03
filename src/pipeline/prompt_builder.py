@@ -124,12 +124,12 @@ def _number_rule(spec: dict[str, Any] | None, surface: str) -> tuple[str, str]:
 
     選ばないときは設定の位置と大きさのまま。設定で服の陰に隠れている番号まで、目立つ場所へ大きく
     描かれていた（58 の平面化で、カードの隅や胸の中央に番号が出た）。
+    この形態に番号の印字が無い子は、番号を選んでも手がかりから外れる（``cue_rules.drop_absent_number``）ので、
+    選んだ側の文には印字なしの断りを書かない。
     """
     if cue_rules.has(spec, "number"):
-        return (f"- 番号・紋章を、{surface}の読める位置に、設定の字形のまま残す。元の側と体に対する大きさの比を保ち、1 つだけ描く。"
-                "設定で「この形態では番号の印字なし」とされる子には、番号を描かない。",
-                "Keep one readable number marking or emblem on the surface, with the original glyphs, side and relative size."
-                " If the design says a character has no number marking in this form, draw no number for that character.")
+        return (f"- 番号・紋章を、{surface}の読める位置に、設定の字形のまま残す。元の側と体に対する大きさの比を保ち、1 つだけ描く。",
+                "Keep one readable number marking or emblem on the surface, with the original glyphs, side and relative size.")
     return ("- 番号・紋章は、設定の位置・大きさ・個数のまま扱う。設定で「隠れている・ふだん見えない」とされる番号は描かない。"
             "設定で「この形態では番号の印字なし」とされる子にも、番号を描かない。"
             "「隠れることがある・一部が隠れる」とされる番号は、設定の側に描く（重なる小物で一部が隠れてよい）。"
