@@ -61,7 +61,7 @@ from .design_reference import Confirm, ReferenceCancelled, Vision, observation_b
 from beauty_review.measure import joint_tail_counts, measure
 
 from . import laterality
-from .final_generator import JOINT_HEADER, SINGLE_HEADER, FinalReview, generate_finals, rough_guide
+from .final_generator import JOINT_HEADER, SINGLE_HEADER, FinalReview, generate_finals, select_roughs
 from .input_images import for_stage
 from .prompt_builder import ITERATE_ROLE, LAYOUT_ASPECT, LAYOUTS, build_joint_prompt, build_prompt
 
@@ -104,13 +104,34 @@ def _with_fallback(primary: Generator, backup: Generator) -> Generator:
     return generate
 
 
+def _draw_roughs(generator: Generator, rougher: Generator, prompt: str, *, count: int, **kwargs: Any) -> GenerationResult:
+    """Stage 3 のラフを描く。生成器が分かれていれば（mixed）、1 枚を清書と同じ生成器、残りをラフの生成器で描く。
+
+    清書はラフの描き込みを引き継ぐので、清書と同じモデルのラフを候補に必ず 1 枚入れる。どちらかが失敗しても、描けた分で続ける。
+    """
+    if generator is rougher or count < 2:
+        return rougher(prompt, stem="rough", count=count, **kwargs)
+    parts: list[GenerationResult] = []
+    errors: list[str] = []
+    for draw, stem, n in ((generator, "rough_main", 1), (rougher, "rough", count - 1)):
+        try:
+            parts.append(draw(prompt, stem=stem, count=n, **kwargs))
+        except ProviderError as err:
+            errors.append(str(err))
+    if not parts:
+        raise ProviderError("ラフを描けませんでした: " + " / ".join(errors))
+    return GenerationResult([path for part in parts for path in part.files],
+                            " + ".join(dict.fromkeys(part.model for part in parts)), parts[0].api_mode)
+
+
 def _provider(name: str) -> tuple[Generator, Generator, str]:
     """(清書を描く生成器, ラフを描いて直す生成器, 記録するモデル名) を返す。
 
-    ``mixed`` は、ラフ（Stage 3）・Stage 4 の作り直しと部分修正・加筆の起点の編集（--quick の改稿）を GPT Image、
-    清書とその描き直し・部分修正（Stage 5）を Gemini が描く。GPT Image が失敗したら Gemini で描く。
-    2026-12-02 に同じ指示で描き比べ、GPT で見比べた結果による: ラフの役目である形は GPT Image のほうが正確で、
-    完成画像を GPT Image で編集すると線と塗りが清書と揃わなかった。
+    ``mixed`` は、ラフ（Stage 3）の 1 体あたり 1 枚と清書とその描き直し・部分修正（Stage 5）を Gemini、残りのラフ・
+    Stage 4 の作り直しと部分修正・加筆の起点の編集（--quick の改稿）を GPT Image が描く。GPT Image が失敗したら Gemini で描く。
+    2026-12-02: 同じ指示で描き比べ、ラフの役目である形は GPT Image のほうが正確だった。完成画像を GPT Image で編集すると
+    線と塗りが清書と揃わなかった。2026-12-03: ラフを全部 GPT Image にした版で作風と描き込みが落ちたため、Gemini のラフを
+    1 枚残し、清書へは Stage 4 の並びの先頭のラフを、作風の採点で色付きか白黒にして渡す（final_generator.select_roughs）。
     """
     from ..gemini import generate as gemini
     if name == "gemini":
@@ -910,8 +931,8 @@ def execute(
 
             rough_references = for_stage(subject.references, 3)
             print(f"[INFO] Stage 3: {name} のラフを {plan.rough_count} 枚生成します。")
-            rough = rougher(compose(rough_references), references=rough_references, out_dir=root / "stage3_rough",
-                            stem="rough", aspect=LAYOUT_ASPECT[args.layout], count=plan.rough_count)
+            rough = _draw_roughs(generator, rougher, compose(rough_references), references=rough_references,
+                                 out_dir=root / "stage3_rough", aspect=LAYOUT_ASPECT[args.layout], count=plan.rough_count)
             rough_model, api_mode = rough.model, rough.api_mode
             notify("stage3", rough.files)
 
@@ -934,10 +955,20 @@ def execute(
                                      "log": (root / "stage4_correct" / "analysis_log.json")
                                      .relative_to(run_dir).as_posix()})
 
+        # 清書はラフの線と塗りを引き継ぐ。Stage 4 の並びで選んだラフのうち、作風が公式から離れたものは白黒にして形と構図だけを渡す
         guide_dir = run_dir / "stage5_final" / "rough_guides"
+        style_gate: list[dict[str, Any]] = []
+
+        def pick(subject: Subject, images: list[Path], role: str, count: int) -> list[dict[str, Any]]:
+            official = [Path(ref["path"]) for ref in subject.references if ref.get("official")][:2]
+            picked, record = select_roughs(images, official, vision, guide_dir, role, count)
+            style_gate.extend({**row, "character": subject.character["name_ja"],
+                               "file": _relative([row["file"]], run_dir)[0]} for row in record)
+            return picked
+
         if plan.joint:
-            roughs = [rough_guide(images[0], guide_dir, f"検査を通ったラフ: {subject.character['name_ja']}")
-                      for subject, _, images, _ in best]
+            roughs = [ref for subject, _, images, _ in best
+                      for ref in pick(subject, images, f"検査を通ったラフ: {subject.character['name_ja']}", 1)]
             references = _joint_references(plan, final=True)
             final_prompt = _build_joint_prompt(
                 plan, roughs + references, {subject.key: block for subject, block, _, _ in best}
@@ -945,11 +976,12 @@ def execute(
             header = JOINT_HEADER
             title = "ShapeChange " + " + ".join(subject.character["name_ja"] for subject in plan.subjects)
         else:
-            roughs = [rough_guide(path, guide_dir) for path in best[0][2][:2]]
+            roughs = pick(first, best[0][2], "検査を通ったラフ", 2)
             references, header = for_stage(first.references, 5), SINGLE_HEADER
             final_prompt = best[0][3](roughs + references)
             title = (f"ShapeChange {first.character['name_ja']} "
                      + (f"Object {first.spec['name_ja']}" if is_object(first.spec) else f"Mode {first.spec['mode']:02d}"))
+        stages["style_gate"] = style_gate
         corrections = [f"- 参照{i}: {issue}" for i, ref in enumerate(roughs, 1)
                        for issue in rough_findings.get(ref["source"], [])]
         if corrections:

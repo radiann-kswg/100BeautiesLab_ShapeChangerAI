@@ -1,7 +1,8 @@
 """pipeline/final_generator.py — Stage 5: 清書と Canva 仕上げ。
 
-Stage 4 を通ったラフ（単体は上位 2 枚、合同は各キャラクター 1 枚。色を抜いて形と構図だけを渡す）と公式画像を参照に、
-完成画像を清書する。清書に失敗したら
+Stage 4 を通ったラフ（単体は上位 2 枚、合同は各キャラクター 1 枚）と公式画像を参照に、完成画像を清書する。
+ラフは作風を公式画像と比べて採点し（``select_roughs``）、点の高い順に選ぶ。公式に近いラフは色付きのまま、離れたラフは
+色を抜いて形と構図だけを渡す。清書に失敗したら
 Stage 4 の画像を完成画像として使う。Canva の連携が設定されていれば、完成画像を Canva の
 デザインにして書き出す（省略可）。
 """
@@ -23,10 +24,11 @@ from .design_reference import Vision
 
 Generator = Callable[..., GenerationResult]
 
-#: ラフは色を抜いて渡す。2026-12-02 の 4 件を GPT で見比べたところ、清書は公式画像ではなくラフの線と塗りを引き継ぎ、
-#: 作風が公式から離れていた。ラフからは形・構図・ポーズだけを借り、線と塗りと配色は公式画像から取る
-_ROUGH_USE = ("ラフは色を抜いた白黒で、借りるのは形状・構図・ポーズだけです。線の太さと強弱、影と塗り、配色は"
-              "ラフから写さず、公式画像に合わせます。")
+#: 清書はラフの線と塗りを引き継ぐ（2026-12-02 の 4 件を GPT で見比べ、ラフと清書の作風の点が一致した）。そこで作風が公式から
+#: 離れたラフだけを白黒にする。一律に白黒にした 12-02 夜の版は、作風の崩れは止まったが、装飾や模様の描き込みも消えた
+_ROUGH_USE = ("色付きのラフは作風が公式に近いと判定済みで、形状・構図・ポーズと描き込み（装飾・模様・部位ごとの配色の位置）を"
+              "借ります。役割に「白黒」とあるラフから借りるのは形状・構図・ポーズだけです。どちらの場合も、線の太さと強弱、"
+              "影と塗り、配色は公式画像に合わせます。")
 SINGLE_HEADER = (
     "[清書の依頼]\n"
     "先頭の参照は、清書用に選んだラフです。ラフの良い点を統合して、1 枚の完成イラストとして清書してください。\n"
@@ -107,21 +109,42 @@ def rough_reference(path: Path, role: str = "検査を通ったラフ") -> dict[
     return {"path": path, "rel": path.name, "role": role, "official": False, "kind": "rough"}
 
 
-def rough_guide(path: Path, out_dir: Path, role: str = "検査を通ったラフ") -> dict[str, Any]:
-    """清書に渡すラフを、色を抜いた複製にして参照にする。``source`` に元のラフを残す（指摘の照合と代替の完成画像用）。
-
-    画像として開けないラフは色を抜けないので、元のまま渡す（清書を止めるより、作風の差が残るほうを選ぶ）。
-    """
+def _gray_guide(path: Path, out_dir: Path, role: str) -> dict[str, Any]:
+    """ラフを色を抜いた複製にして参照にする。画像として開けないラフは元のまま渡す（清書を止めるより、作風の差が残るほうを選ぶ）。"""
     from .input_images import _grayscale
 
     try:
         data = _grayscale(path.read_bytes())
     except Exception:  # noqa: BLE001 — Pillow が開けない画像は種類を問わず元のまま使う
-        return {**rough_reference(path, role), "source": path}
+        return rough_reference(path, role)
     out_dir.mkdir(parents=True, exist_ok=True)
     gray = out_dir / f"{path.parent.parent.name}_{path.stem}_gray.png"
     gray.write_bytes(data)
-    return {**rough_reference(gray, f"{role}（色を抜いた白黒。形と構図だけを借りる）"), "source": path}
+    return rough_reference(gray, f"{role}（色を抜いた白黒。形と構図だけを借りる）")
+
+
+def select_roughs(images: list[Path], official: list[Path], vision: Vision | None, out_dir: Path,
+                  role: str = "検査を通ったラフ", count: int = 1) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """清書に渡すラフを ``count`` 枚選び、(参照, 採点の記録) を返す。参照の ``source`` は元のラフ（指摘の照合と代替の完成画像用）。
+
+    選ぶのは Stage 4 の並び（指摘の少ない順）の先頭からで、作風の点では並べ替えない（点を優先すると、同じ人物が二体いる
+    ラフが繰り上がった）。候補をまとめて 1 回で採点し（beauty_review.style）、基準に届いたラフは色付き、届かないラフは白黒、
+    基準ちょうどのラフは色付きのまま役割で線と塗りを公式に合わせるよう念を押す。採点できなければ削減前と同じく色付きで渡す。
+    """
+    from beauty_review.style import borderline, keeps_colour, style_match
+
+    scored = (style_match(images, official, vision) if vision is not None and len(images) > 0
+              else [{"error": "Vision がありません"} for _ in images])
+    picked, record = [], []
+    for index, (path, row) in enumerate(zip(images, scored)):
+        colour, chosen = keeps_colour(row), index < count
+        if chosen:
+            ref = (_gray_guide(path, out_dir, role) if not colour else
+                   rough_reference(path, f"{role}（作風は公式と差があるため、線と塗りは公式画像を優先）") if borderline(row)
+                   else rough_reference(path, role))
+            picked.append({**ref, "source": path})
+        record.append({"file": path, **row, "colour": colour, "chosen": chosen})
+    return picked, record
 
 
 def _partial_references(image: Path, references: list[dict[str, Any]]) -> list[dict[str, Any]]:
