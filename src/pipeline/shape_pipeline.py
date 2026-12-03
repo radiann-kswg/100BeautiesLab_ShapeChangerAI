@@ -699,6 +699,7 @@ def build_plan(args: argparse.Namespace, argv: list[str] | None = None, *,
             cue_rules.apply(spec, "showcase" if joint else args.composition, getattr(args, "cue_list", None),
                             args.cue_note,
                             requested="" if joint else " / ".join(t for t in (args.scene, args.extra) if t))
+            cue_rules.drop_absent_number(spec, character)
             official = [] if args.no_refs else dataset.collect_reference_images(record, character["form"],
                                                                                  state=character["state"])
             if joint:       # 1 体ずつのラフは場面なしで描き、場面と入力画像は合同の清書で使う
