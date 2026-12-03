@@ -260,12 +260,6 @@ def test_connector_input_checks_the_scene_composition():
         raise AssertionError(f"受け付けてはいけない入力を受け付けた: {bad}")
 
 
-if __name__ == "__main__":
-    from _runner import run_module_tests
-
-    run_module_tests(globals())
-
-
 def test_joint_scene_names_the_side_to_overlap_from_the_db():
     """片側だけの特徴を持つ子に重なる子の置き場所を、DB の左右から決めて書く（#41。36 が 63 のソファに座る合同）。"""
     from src.pipeline import prompt_builder
@@ -289,3 +283,9 @@ def test_joint_scene_names_the_side_to_overlap_from_the_db():
         "Shoulder / character's Left / NumberMark: shoulder (hidden, normally not visible); teal",
         "[別状態 humanoid だけの特徴。今回の絵には描かない] Arm / character's Right / CostumeItem: band"]}
     assert prompt_builder.overlap_side_lines([(both, {}, ""), (hidden, {}, "")]) == ([], [])
+
+
+if __name__ == "__main__":
+    from _runner import run_module_tests
+
+    run_module_tests(globals())
