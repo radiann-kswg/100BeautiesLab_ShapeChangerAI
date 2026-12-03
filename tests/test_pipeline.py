@@ -1427,3 +1427,19 @@ if __name__ == "__main__":
     from _runner import run_module_tests
 
     run_module_tests(globals())
+
+
+def test_declared_no_number_form_draws_no_number():
+    """この形態に番号の印字なしと宣言された子は、番号を描かない子として扱う（CreationsDB #93）。"""
+    from src.utils.dataset import find_character, summarize_character
+    for badge in ("29", "58", "85", "92", "333"):
+        character = summarize_character(find_character(badge=badge), "corefolder")
+        assert correction_generator._hidden_number(character), badge
+        result = {key: [] for key in ("violations", "composition_issues", "tail_counts")}
+        correction_generator._measured_issues(
+            {"tail_tips": [], "figure_count": 1, "numbers": [{"text": badge, "position": "胸"}]}, character, result)
+        assert any("隠れている番号が描かれている" in v for v in result["violations"]), badge
+    # 人型で番号が見える 333 は従来どおり描く
+    assert not correction_generator._hidden_number(summarize_character(find_character(badge="333"), "humanoid"))
+    ja, en = prompt_builder._number_rule({"cues": ["palette"]}, "形状の表面")
+    assert "この形態では番号の印字なし" in ja and "no number marking in this form" in en

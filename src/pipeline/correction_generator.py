@@ -90,9 +90,11 @@ def _hidden_number(character: dict[str, Any]) -> bool:
     「partially hidden / obscured」は小物や上着で一部や時々隠れるだけで、番号は描く。"hidden" の語だけで
     判定すると、25 のコアフォルダの番号を Stage 4 が消し、清書が反対の側に描き足していた（2026-12-02）。
     28 のように肩は見えなくても胸は見える子は、隠れているとしない。
+    この形態に番号の印字が無いと宣言された子（29・58・85・92・333 のコアフォルダ。CreationsDB #93）も、
+    番号を描かない子として同じに扱う。
     """
     lines = [line.lower() for line in character.get("appearance_details") or [] if "numbermark" in line.lower()]
-    return bool(lines) and all("not visible" in line for line in lines)
+    return bool(lines) and all("not visible" in line or "no number marking" in line for line in lines)
 
 
 #: 閉じた目は、瞳の色の欠落に数えさせない。gpt-6.2-sol は、眠って目を閉じた子を 5 枚とも「瞳の欠落」と数えた
