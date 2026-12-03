@@ -678,13 +678,23 @@ def build_joint_prompt(
             "- 場面の物やほかのキャラクターに一部が隠れてよい。隠れてよいのは輪郭の 3 分の 1 くらいまでで、見分ける手がかり（とくに顔と耳）は隠さない。",
             # 36 が 63 のソファに座る合同（2026-12-03 の 051403）で、36 が座面の中央に座り、背もたれの 63 の顔と耳を覆った。
             # 「見分ける手がかりは隠さない」だけでは止まらなかったので、覆ってはいけない部位と、覆いやすい関係を名指しする
-            "- ほかの子の上に座る・載る子は、下の子の顔と耳を覆わない位置に描く。",
+            # 同じ合同の 6 回で、36 が画面右（63 本人の左側）に座ると、63 の左耳の後ろのリボンが隠れ、63 の顔ごと画面左へ寄って
+            # リボンも反対側へ移った。顔と耳に加えて、片側だけの特徴がある側にも重ねさせない
+            "- ほかの子の上に座る・載る子は、下の子の顔と耳、片側だけの特徴（片耳の後ろのリボンなど）を覆わない位置に描く。"
+            "片側だけの特徴がある側には重ねない。",
+            # 合同のラフは 1 体ずつ場面なしで描くので、「座っている」は清書にだけ入る。清書がそれを脚を前へ出した座り姿に描き、
+            # 収めたはずの 36 の靴が球の前へ出た（候補を含む清書 16 枚中 11 枚）
+            "- 座る・載る・寄りかかるなどの場面の動作は、形の置き方で表す。腕と脚は各自の変形の指定どおりに扱い、"
+            "収める指定なら脚を前へ出した座り姿にしない（靴底は下面の色のまま）。",
             "- 大きさの関係は [場面] に従う。形状の子は自分の縦横比と厚みを、物になった子はその物として自然な比率を守る。",
             "- 影や映り込みは、場面に合うものだけを描く。",
             f"Blend all {len(subjects)} transformed characters into the scene as described, one figure each. They may"
             " overlap the scene's objects or each other by up to about a third of their outline, but never hide the"
             " identifying cues, especially faces and ears. A character sitting or resting on another must not cover"
-            " that character's face or ears.",
+            " that character's face, ears or one-sided features (such as a ribbon behind one ear), and stays off the"
+            " side where those one-sided features are. Show sitting or resting by how the shape is placed: arms and"
+            " legs follow each character's own transformation, so stowed legs are never stuck out in front as a"
+            " seated pose; the soles stay as colour on the underside.",
         ])
     else:
         sizes = ("- 形状の子は寸法（cm）の比を守り、物になった子はその物として自然な大きさにする。" if len(kinds) > 1
