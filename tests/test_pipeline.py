@@ -264,6 +264,10 @@ def _fake_vision(inspections, observation=None):
     seen: list[dict] = []
 
     def vision(text, images):
+        if "清書の参照に使うラフの候補" in text:      # 清書の前の作風の採点。検査の順番とは別に数える
+            vision.style.append([label for label, _ in images])
+            count = sum(label.startswith("候補") for label, _ in images)
+            return {"candidates": [{"index": i, "score": vision.style_score, "differences": []} for i in range(1, count + 1)]}
         seen.append({"text": text, "labels": [label for label, _ in images]})
         if any(mark in Path(images[0][1]).name for mark in ("_corrected_", "_regen_")):   # 直したラフの再検査
             if "見えているとおりに数えて" in text:
@@ -298,6 +302,7 @@ def _fake_vision(inspections, observation=None):
         return outcome
 
     vision.seen = seen
+    vision.style, vision.style_score = [], 4
     vision.measurements = [{"tail_tips": [{}] * 7, "figure_count": 1, "numbers": []}] * len(queue)
     vision.mixing = {"mixed": []}
     vision.recheck = {"shape_issues": [], "violations": [], "missing": [], "composition_issues": []}
@@ -466,9 +471,25 @@ def test_mixed_provider_draws_roughs_with_gpt_image_and_finals_with_gemini():
         shape_pipeline._provider = original
     assert code == 0, out
     assert run_dir.name.split("_")[2] == "mixed" and meta["service"] == "mixed"
-    # ラフ・作り直し・部分修正（Stage 3・4）は GPT Image、清書（Stage 5）は Gemini（2026-12-02 の描き比べ）
+    # ラフは 1 枚を清書と同じ Gemini、残りと作り直し・部分修正（Stage 3・4）は GPT Image、清書（Stage 5）は Gemini。
+    # Gemini のラフを先に並べる。Stage 4 の出力名は、ラフの並びの番号で付く
     assert [call["stem"] for call in fix.calls] == ["rough", "rough_01_corrected", "rough_03_regen"]
-    assert [call["stem"] for call in draw.calls] == ["mode04_NumberTales-57"]
+    assert [(call["stem"], call["count"]) for call in draw.calls] == [("rough_main", 1), ("mode04_NumberTales-57", 1)]
+    assert fix.calls[0]["count"] == 2
+
+
+def test_mixed_roughs_continue_with_the_part_that_was_drawn():
+    ok, failing = _FakeGenerator(), _FakeGenerator(fail_on="ラフ")
+    with tempfile.TemporaryDirectory() as tmp:
+        result = shape_pipeline._draw_roughs(failing, ok, "ラフ", count=3, references=[], out_dir=tmp, aspect="1:1")
+        assert [path.name for path in result.files] == ["rough_01.png", "rough_02.png"]
+        try:
+            shape_pipeline._draw_roughs(failing, _FakeGenerator(fail_on="ラフ"), "ラフ", count=3, references=[],
+                                        out_dir=tmp, aspect="1:1")
+        except ProviderError as err:
+            assert "ラフを描けませんでした" in str(err)
+        else:
+            raise AssertionError("両方が失敗したら止める")
 
 
 def test_mixed_editor_falls_back_to_gemini_when_gpt_image_fails():
@@ -1206,20 +1227,40 @@ def test_mixed_provider_edits_the_final_with_the_model_that_drew_it():
     assert "_retry" in draw.calls[-1]["stem"] and not any("_retry" in call["stem"] for call in fix.calls)
 
 
-def test_final_gets_grayscale_roughs_and_falls_back_to_the_colour_original():
+def test_final_gets_roughs_in_colour_or_grayscale_by_style_and_falls_back_to_the_colour_original():
     from PIL import Image
 
     from src.pipeline import final_generator
 
     with tempfile.TemporaryDirectory() as tmp:
-        rough = Path(tmp) / "char_x" / "stage3_rough" / "rough_01.png"
-        rough.parent.mkdir(parents=True)
-        Image.new("RGB", (8, 8), (200, 40, 40)).save(rough)
-        guide = final_generator.rough_guide(rough, Path(tmp) / "guides", "検査を通ったラフ")
-        with Image.open(guide["path"]) as gray:
-            assert gray.mode == "L"
-        assert guide["source"] == rough and "白黒" in guide["role"]
-        assert "線の太さと強弱、影と塗り、配色はラフから写さず" in final_generator.SINGLE_HEADER
+        roughs = []
+        for name in ("rough_01", "rough_02", "rough_03"):
+            path = Path(tmp) / "char_x" / "stage3_rough" / f"{name}.png"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            Image.new("RGB", (8, 8), (200, 40, 40)).save(path)
+            roughs.append(path)
+        official = Path(tmp) / "official.png"
+        Image.new("RGB", (8, 8)).save(official)
+        asked = []
+
+        def vision(prompt, images):
+            asked.append([label for label, _ in images])
+            return {"candidates": [{"index": 1, "score": 2, "differences": ["人物: 主線が太い"]},
+                                   {"index": 2, "score": 3, "differences": []},
+                                   {"index": 3, "score": 5, "differences": []}]}
+
+        picked, record = final_generator.select_roughs(roughs, [official], vision, Path(tmp) / "guides", count=2)
+        assert asked == [["候補1", "候補2", "候補3", "公式画像"]]          # 候補はまとめて 1 回で採点する
+        # 選ぶのは Stage 4 の並びの先頭 2 枚。作風の点が最も高い 3 枚目へは繰り上げない
+        assert [ref["source"] for ref in picked] == roughs[:2]
+        with Image.open(picked[0]["path"]) as gray:          # 2 点は白黒にして形と構図だけを渡す
+            assert gray.mode == "L" and "白黒" in picked[0]["role"]
+        assert picked[1]["path"] == roughs[1] and "公式画像を優先" in picked[1]["role"]    # 基準ちょうどは色付きで念押し
+        assert [(row["colour"], row["chosen"]) for row in record] == [(False, True), (True, True), (True, False)]
+        # 採点できなければ、削減前と同じく色付きで渡す
+        colour, _ = final_generator.select_roughs(roughs, [], vision, Path(tmp) / "guides", count=1)
+        assert colour[0]["path"] == roughs[0] and "白黒" not in colour[0]["role"]
+        guide = picked[0]
 
         def failing(*args, **kwargs):
             raise ProviderError("generation failed")

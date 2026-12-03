@@ -75,8 +75,8 @@ if _oauth_provider:
 Limb = Literal["keep", "fold", "hide"]
 Appendages = Literal["keep", "integrate"]
 Provider = Literal["gemini", "openai", "mixed"]
-_PROVIDER = ("画像モデル。mixed（既定。ラフ・Stage 4 の作り直しと部分修正・加筆の起点の編集は GPT Image、"
-             "清書とその描き直し・部分修正は Gemini。GPT Image が失敗したら Gemini で描く）")
+_PROVIDER = ("画像モデル。mixed（既定。ラフは 1 体あたり 1 枚を Gemini、残りと Stage 4 の作り直しと部分修正・"
+             "加筆の起点の編集は GPT Image、清書とその描き直し・部分修正は Gemini。GPT Image が失敗したら Gemini で描く）")
 ImageRole = Literal["base", "markup", "composition", "reference", "object"]
 Provenance = Literal["own_generated", "own_work", "own_photo", "cc0", "public_domain"]
 _TRIPO_CHECK = ("true にすると、完成画像を Tripo で 3D にし、収納・非表示の手足が形の外へ出ていないかを記録する"
