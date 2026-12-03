@@ -35,11 +35,22 @@ SINGLE_HEADER = (
     "形状とキャラクターの識別特徴は下の作画指定を守ります。" + _ROUGH_USE +
     "ラフに残っている崩れや余計な要素は引き継がないでください。\n\n"
 )
+#: 合同では、場面のどこに置いてもラフの向きのまま描かせる。36 と 63 の合同（2026-12-03 の 2 回）では、36 をソファの画面左に
+#: 置いた清書が、尾を外側へ出すために体ごと左右を反転し、ラフで画面右にあった耳下の毛束と尾のまとまりが画面左へ移った。
+#: 左右の基準の文（SIDE_RULE）がプロンプトに入っていても止まらなかった
+_JOINT_ORIENTATION = (
+    "場面のどこに置いても、各キャラクターはラフの左右の向きのまま描きます。ラフで体の画面右側にある片側だけの特徴"
+    "（髪の束・尾のまとまり・リボンなど）は、清書でもその子の体の画面右側に描きます。尾や髪の束がほかの子や場面の物に"
+    "ぶつかるときは、体を左右反転させずに、置き場所の左右を入れ替えます。\n"
+    "Keep each character facing the same way as in its rough, wherever it is placed: a one-sided feature on the"
+    " image-right of the body in the rough stays on the image-right of that body. If a tail or hair bunch would"
+    " run into another character, swap where the characters stand instead of mirroring one of them.\n"
+)
 JOINT_HEADER = (
     "[清書の依頼]\n"
     "先頭の参照は、キャラクターごとに選んだ清書用のラフです。それぞれの形状と識別特徴を保ったまま、"
     "全員を 1 枚の完成イラストに描いてください。" + _ROUGH_USE +
-    "ラフに残っている崩れや余計な要素は引き継がないでください。\n\n"
+    "ラフに残っている崩れや余計な要素は引き継がないでください。\n" + _JOINT_ORIENTATION + "\n"
 )
 
 
