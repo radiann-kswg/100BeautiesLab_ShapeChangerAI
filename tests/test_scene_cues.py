@@ -264,3 +264,28 @@ if __name__ == "__main__":
     from _runner import run_module_tests
 
     run_module_tests(globals())
+
+
+def test_joint_scene_names_the_side_to_overlap_from_the_db():
+    """片側だけの特徴を持つ子に重なる子の置き場所を、DB の左右から決めて書く（#41。36 が 63 のソファに座る合同）。"""
+    from src.pipeline import prompt_builder
+    from src.utils.dataset import find_character, summarize_character
+    sofa = summarize_character(find_character(badge="63"), "corefolder")
+    assert prompt_builder.one_sided_features(sofa) == {
+        "left": ["salmon-pink ribbon projecting behind her left ear at the back of her neck"]}
+    preview = shape_pipeline.preview(["--joint", "36:0,63:ソファ", "--composition", "scene", "--scene",
+                                      "36 が 63 のソファに座っている"])
+    joint = preview["joint_preview"]["prompt"]
+    # 63 のリボンは本人の左。上に座る 36 は、63 本人の右側（画面の左側）に置く
+    assert "片側だけの特徴が本人の左側にある（salmon-pink ribbon" in joint
+    assert "本人の右側（正面や斜め前から見た図では画面の左側）に置く" in joint
+    assert "own right side, which is the LEFT of the image" in joint
+    # 1 体ずつのラフには足さない（場面なしで描く）
+    assert all("手前に重なる" not in subject["prompt"] for subject in preview["subjects"])
+    # 両側に片側だけの特徴がある子・番号が見えない子は、側を決めない
+    both = {"name_ja": "x", "appearance_details": ["Arm / character's Left / CostumeItem: band",
+                                                    "Ear / character's Right / Motif: notch"]}
+    hidden = {"name_ja": "y", "appearance_details": [
+        "Shoulder / character's Left / NumberMark: shoulder (hidden, normally not visible); teal",
+        "[別状態 humanoid だけの特徴。今回の絵には描かない] Arm / character's Right / CostumeItem: band"]}
+    assert prompt_builder.overlap_side_lines([(both, {}, ""), (hidden, {}, "")]) == ([], [])
