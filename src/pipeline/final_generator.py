@@ -35,16 +35,18 @@ SINGLE_HEADER = (
     "形状とキャラクターの識別特徴は下の作画指定を守ります。" + _ROUGH_USE +
     "ラフに残っている崩れや余計な要素は引き継がないでください。\n\n"
 )
-#: 合同では、場面のどこに置いてもラフの向きのまま描かせる。36 と 63 の合同（2026-12-03 の 2 回）では、36 をソファの画面左に
-#: 置いた清書が、尾を外側へ出すために体ごと左右を反転し、ラフで画面右にあった耳下の毛束と尾のまとまりが画面左へ移った。
-#: 左右の基準の文（SIDE_RULE）がプロンプトに入っていても止まらなかった
+#: 合同では、ラフの向きと、部位が形のどの面にあるかを保たせる。36 と 63 の合同（2026-12-03）では、36 をソファの画面左に
+#: 置いた清書が体ごと左右を反転し、耳下の毛束が画面左へ移った（2 回）。「ぶつかるときは置き場所の左右を入れ替える」を足すと
+#: 36 の向きは直ったが、ラフで背もたれにあった 63 の顔が、清書で座面の前縁や肘掛けの先へ移った（2 回）。置き場所を動かす
+#: 余地を与えると部位の割り当てごと組み直されるので、置き場所には触れず、面の割り当てを保たせる
 _JOINT_ORIENTATION = (
-    "場面のどこに置いても、各キャラクターはラフの左右の向きのまま描きます。ラフで体の画面右側にある片側だけの特徴"
-    "（髪の束・尾のまとまり・リボンなど）は、清書でもその子の体の画面右側に描きます。尾や髪の束がほかの子や場面の物に"
-    "ぶつかるときは、体を左右反転させずに、置き場所の左右を入れ替えます。\n"
-    "Keep each character facing the same way as in its rough, wherever it is placed: a one-sided feature on the"
-    " image-right of the body in the rough stays on the image-right of that body. If a tail or hair bunch would"
-    " run into another character, swap where the characters stand instead of mirroring one of them.\n"
+    "各キャラクターはラフの左右の向きのまま描きます。ラフで体の画面右側にある片側だけの特徴（髪の束・尾のまとまり・リボンなど）は、"
+    "清書でもその子の体の画面右側に描きます。顔・耳・前髪・番号・収納した手足の模様は、ラフで形のどの面にあるかを保ちます。"
+    "場面に合わせて部位を形の別の面へ移したり、収納した手足を立体の腕や脚に戻したりしません。\n"
+    "Keep each character facing the same way as in its rough: a one-sided feature on the image-right of the body in"
+    " the rough stays on the image-right of that body. Keep the face, ears, fringe, number and stowed-limb patterns on"
+    " the same surface of the shape as in the rough; do not move them to another surface or turn stowed limbs back"
+    " into solid arms or legs to fit the scene.\n"
 )
 JOINT_HEADER = (
     "[清書の依頼]\n"
