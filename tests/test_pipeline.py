@@ -916,6 +916,8 @@ def test_joint_run_keeps_same_slug_characters_in_separate_directories():
     with tempfile.TemporaryDirectory() as tmp:
         dry_run = shape_pipeline.preview(["--joint=SCG-W:4,SCG-AW:4"])["joint_preview"]
         assert dry_run["prompt"].startswith("[清書の依頼]")
+        # 場面のどこに置いてもラフの向きのまま描かせる（置き場所に合わせて体ごと左右反転させない）
+        assert "ラフの左右の向きのまま" in dry_run["prompt"] and "置き場所の左右を入れ替え" in dry_run["prompt"]
         assert [item["role"].split(":")[0] for item in dry_run["attachments"][:2]] == [
             "検査を通ったラフ", "検査を通ったラフ"]
         assert dry_run["observations"] == "generated during Stage 2"
