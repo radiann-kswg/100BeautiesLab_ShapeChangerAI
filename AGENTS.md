@@ -36,6 +36,8 @@ Claude Desktop のプロジェクト指示を更新するときは、Codex に�
 
 GeneratorsAI の既存生成機能を実行する場合は、同リポジトリの `.agents/skills/100btys-lab-imagegen/SKILL.md` を先に読む。参考にする実行記録の仕様は、同リポジトリの `docs/output-and-logs.md` にある。
 
+完成画像を 3D にする（Tripo Studio で 3D モデル・リグ・モーションを作る）場合は、GeneratorsAI の `docs/usage-mcp-tripo.md` の手順と素材の条件に従う。キャラクターを渡すのは有料プランのアカウントだけ。Tripo の出力は入力画像（`--images`）の出所に当たらないので、作画の入力に戻さない。
+
 ## 生成パイプライン
 
 `src/` のパイプラインは、上の手順の入力選定・プロンプト・生成・検査・記録を 1 コマンドで行う。既定は GeneratorsAI と同じ区切りの 5 段階（プロンプト → 公式設定画の観察 → ラフ → 検査と修正 → 清書）。オプションと構成は [src/README.md](src/README.md)、合意した要件と保留事項は [docs/requirements-5stage-connector.md](docs/requirements-5stage-connector.md) にある。
