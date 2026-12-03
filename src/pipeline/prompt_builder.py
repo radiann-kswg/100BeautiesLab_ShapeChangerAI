@@ -124,16 +124,20 @@ def _number_rule(spec: dict[str, Any] | None, surface: str) -> tuple[str, str]:
 
     選ばないときは設定の位置と大きさのまま。設定で服の陰に隠れている番号まで、目立つ場所へ大きく
     描かれていた（58 の平面化で、カードの隅や胸の中央に番号が出た）。
+    この形態に番号の印字が無い子は、番号を選んでも手がかりから外れる（``cue_rules.drop_absent_number``）ので、
+    選んだ側の文には印字なしの断りを書かない。
     """
     if cue_rules.has(spec, "number"):
         return (f"- 番号・紋章を、{surface}の読める位置に、設定の字形のまま残す。元の側と体に対する大きさの比を保ち、1 つだけ描く。",
                 "Keep one readable number marking or emblem on the surface, with the original glyphs, side and relative size.")
     return ("- 番号・紋章は、設定の位置・大きさ・個数のまま扱う。設定で「隠れている・ふだん見えない」とされる番号は描かない。"
+            "設定で「この形態では番号の印字なし」とされる子にも、番号を描かない。"
             "「隠れることがある・一部が隠れる」とされる番号は、設定の側に描く（重なる小物で一部が隠れてよい）。"
             "設定で見えている番号は、設定の位置に 1 つだけ、変形前の姿で体に対して占めていた大きさの比のまま描く。"
             "目立つ場所へ移したり、大きくしたり、2 か所に描いたりしない。参照画像の題字（名前の横の大きな番号）は写さない。",
             "Keep number markings and emblems at their original position, size and count. Do not draw a marking"
-            " the design describes as hidden or normally not visible. A marking that is only sometimes or partly"
+            " the design describes as hidden or normally not visible, and draw no number for a character whose"
+            " design has no number marking in this form. A marking that is only sometimes or partly"
             " hidden (by a scarf, charm or outerwear) is still drawn on its own side, partly covered if needed."
             " Draw a visible one once, at its original"
             " place and at the share of the body it had before the transformation; never move it somewhere"
@@ -625,6 +629,54 @@ def build_prompt(
     return _join(blocks)
 
 
+_OWN_SIDE = re.compile(r"character's (Left|Right)\b")
+
+
+def one_sided_features(character: dict[str, Any]) -> dict[str, list[str]]:
+    """DB で本人の片側だけにあるとされた特徴を、側（left / right）ごとに返す。
+
+    見るのは外見の行の Laterality（``character's Left`` / ``character's Right``）だけ。今回描かない別状態の行と、
+    ふだん見えない番号・印字なしの番号は数えない（見えない物は、重なっても隠れない）。
+    """
+    found: dict[str, list[str]] = {}
+    for line in character.get("appearance_details") or []:
+        match = _OWN_SIDE.search(line)
+        if not match or line.startswith("[別状態"):
+            continue
+        low = line.lower()
+        if "numbermark" in low and ("not visible" in low or "no number marking" in low):
+            continue
+        label = line.split(": ", 1)[-1].split(";")[0].split(" (")[0].strip()
+        found.setdefault(match.group(1).lower(), []).append(label)
+    return found
+
+
+def overlap_side_lines(subjects: list[tuple[dict[str, Any], dict[str, Any], str]]) -> tuple[list[str], list[str]]:
+    """合同の場面で、片側だけの特徴を持つ子に重なる子を、特徴の無い側へ置かせる（日本語の行, 英語の文）。
+
+    36 が 63 のソファに座る合同（2026-12-03）で、36 が画面右（63 本人の左側）に座るたびに、63 の左耳の後ろの
+    リボンが隠れるか反対側へ移った。「片側だけの特徴がある側には重ねない」だけでは、どちらの側かを画像モデルが
+    決めることになる。側は DB の左右から決まるので、ここで決めて名指しする。左右の両方に特徴がある子には
+    足さない（空いた側が無い）。
+    """
+    ja: list[str] = []
+    en: list[str] = []
+    for character, _, _ in subjects:
+        sides = one_sided_features(character)
+        if len(sides) != 1:
+            continue
+        (side, labels), = sides.items()
+        name, shown = character["name_ja"], "; ".join(labels)
+        own, free, screen = (("左", "右", "左") if side == "left" else ("右", "左", "右"))
+        free_en, screen_en = ("right", "left") if side == "left" else ("left", "right")
+        ja.append(f"- {name} は、片側だけの特徴が本人の{own}側にある（{shown}）。ほかの子が {name} の手前に重なる・"
+                  f"上に座る・載るときは、{name} 本人の{free}側（正面や斜め前から見た図では画面の{screen}側）に置く。")
+        en.append(f"{name} has one-sided features on the character's own {side} ({shown}): anyone overlapping,"
+                  f" sitting on or resting on {name} is placed on {name}'s own {free_en} side, which is the"
+                  f" {screen_en.upper()} of the image in front and three-quarter front views.")
+    return ja, en
+
+
 def build_joint_prompt(
     subjects: list[tuple[dict[str, Any], dict[str, Any], str]],
     *,
@@ -671,6 +723,7 @@ def build_joint_prompt(
             blocks.append(observation.split("\n"))
         avoid += character["negative_keywords"]
     if composition == "scene":
+        side_ja, side_en = overlap_side_lines(subjects)
         blocks.append([
             "[構図: 場面に溶け込む]",
             f"- {len(subjects)} 体を、[場面] の中に溶け込ませて描く。置き方と、キャラクターどうし・場面の物との関係は [場面] の指定に従う。",
@@ -682,6 +735,7 @@ def build_joint_prompt(
             # リボンも反対側へ移った。顔と耳に加えて、片側だけの特徴がある側にも重ねさせない
             "- ほかの子の上に座る・載る子は、下の子の顔と耳、片側だけの特徴（片耳の後ろのリボンなど）を覆わない位置に描く。"
             "片側だけの特徴がある側には重ねない。",
+            *side_ja,
             # 合同のラフは 1 体ずつ場面なしで描くので、「座っている」は清書にだけ入る。清書がそれを脚を前へ出した座り姿に描き、
             # 収めたはずの 36 の靴が球の前へ出た（候補を含む清書 16 枚中 11 枚）
             "- 座る・載る・寄りかかるなどの場面の動作は、形の置き方で表す。腕と脚は各自の変形の指定どおりに扱い、"
@@ -695,6 +749,7 @@ def build_joint_prompt(
             " side where those one-sided features are. Show sitting or resting by how the shape is placed: arms and"
             " legs follow each character's own transformation, so stowed legs are never stuck out in front as a"
             " seated pose; the soles stay as colour on the underside.",
+            *side_en,
         ])
     else:
         sizes = ("- 形状の子は寸法（cm）の比を守り、物になった子はその物として自然な大きさにする。" if len(kinds) > 1

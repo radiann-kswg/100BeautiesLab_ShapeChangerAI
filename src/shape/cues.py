@@ -66,6 +66,27 @@ def apply(spec: dict[str, Any], composition: str = "showcase", cues: list[str] |
     return spec
 
 
+def declares_no_number(character: dict[str, Any]) -> bool:
+    """この形態に番号の印字が無いと設定で宣言された子か（29・58・85・92・333 のコアフォルダ。CreationsDB #93）。"""
+    lines = [line.lower() for line in character.get("appearance_details") or [] if "numbermark" in line.lower()]
+    return bool(lines) and all("no number marking" in line for line in lines)
+
+
+def drop_absent_number(spec: dict[str, Any], character: dict[str, Any]) -> dict[str, Any]:
+    """番号を手がかりに選んでも、この形態に番号の印字が無い子では外し、外したことを warnings に残す。
+
+    残したままだと、プロンプトは「番号を描かない」、検査は「番号が無ければ missing」と食い違い、
+    描かないはずの番号を修正で描き足させる（PR #54 のレビュー）。
+    設定で「ふだん見えない」だけの番号は、選べば描くので外さない。
+    """
+    if "number" in (spec.get("cues") or []) and declares_no_number(character):
+        spec["cues"] = [cue for cue in spec["cues"] if cue != "number"] or default_cues(spec)
+        spec.setdefault("warnings", []).append(
+            f"{character.get('name_ja') or 'このキャラクター'} は、この形態に番号の印字が無い設定なので、"
+            f"見分ける手がかりから「{CUES['number']}」を外しました。")
+    return spec
+
+
 def is_scene(spec: dict[str, Any]) -> bool:
     return spec.get("composition") == "scene"
 
