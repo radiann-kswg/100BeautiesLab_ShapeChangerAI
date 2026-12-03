@@ -106,8 +106,10 @@ def test_scene_and_cues_are_limited_to_one_finished_figure():
     joint = preview["joint_preview"]["prompt"]
     assert "2 体を、[場面] の中に溶け込ませて描く" in joint and "物品化「ソファ」" in joint and "Mode 00" in joint
     assert "重ならないように並べる" not in joint
-    # 上に座る子が、下の子の顔と耳を覆った（2026-12-03 の 36 と 63）
-    assert "下の子の顔と耳を覆わない" in joint and "cover that character's face or ears" in joint
+    # 上に座る子が、下の子の顔と耳を覆い、片側だけのリボンを反対側へ押しやった（2026-12-03 の 36 と 63）
+    assert "下の子の顔と耳、片側だけの特徴" in joint and "one-sided features" in joint
+    # 「座る」は清書にだけ入る。収めた脚を前へ出した座り姿にさせない
+    assert "脚を前へ出した座り姿にしない" in joint and "never stuck out in front" in joint
 
 
 def test_inspection_reads_the_same_cues_and_allows_overlap_in_a_scene():
