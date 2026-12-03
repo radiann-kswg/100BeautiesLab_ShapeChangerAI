@@ -8,11 +8,13 @@ manifest の文字資料（AIHints・AppearanceDetail）が正典で、観察は
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any, Callable
 
 from ..utils.dataset import _DEFAULT_STATES
 from ..utils.provider import ProviderError
+from .prompt_builder import SIDE_RULE, side_lines
 
 Vision = Callable[[str, list[tuple[str, Path]]], dict[str, Any]]
 Confirm = Callable[[dict[str, Any]], "bool | None"]
@@ -114,8 +116,17 @@ def observe_design(
     return design
 
 
-def observation_block(design: dict[str, Any]) -> str:
-    """プロンプトと検査に添える観察ブロック。観察が無ければ空文字。"""
+#: 片側だけの特徴の言い方（「右耳」「左側」「left」）。「左右に」「左右とも」は両側なので数えない
+_ONE_SIDED = re.compile(r"左(?!右)|(?<!左)右|\b(left|right)\b", re.IGNORECASE)
+
+
+def observation_block(design: dict[str, Any], character: dict[str, Any] | None = None) -> str:
+    """プロンプトと検査に添える観察ブロック。観察が無ければ空文字。
+
+    観察に片側だけの特徴があれば、左右の基準（SIDE_RULE）を足す。DB に左右の記述が無い 36 は基準が入らず、観察の
+    「右耳の先端が高い・左側に編み込み」を画面の左右と読まれて、採用ラフで合っていた耳・編み込み・尾が合同の清書で
+    3 点そろって鏡写しになった（2026-12-03）。``character`` の DB に左右の記述があれば side_lines が足すので重ねない。
+    """
     if not design.get("observations"):
         return ""
     lines = ["[公式設定画の観察（補助）]",
@@ -123,4 +134,6 @@ def observation_block(design: dict[str, Any]) -> str:
     lines += [f"- {item}" for item in design["observations"]]
     if design.get("unknowns"):
         lines.append("- 画像から分からなかった点（確定した特徴として描かない）: " + " / ".join(design["unknowns"]))
+    if not (character and side_lines(character)) and any(_ONE_SIDED.search(item) for item in design["observations"]):
+        lines += ["[左右の基準]", *SIDE_RULE]
     return "\n".join(lines)

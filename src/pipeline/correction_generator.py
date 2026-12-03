@@ -215,7 +215,7 @@ def _object_inspection_prompt(character: dict[str, Any], spec: dict[str, Any], d
         _detail_lines(spec),
         "\n".join(state_lines(character) + ["- この指定で変えた体型と衣装は、公式画像と違っていても violations や missing に入れない。"]
                   if state_lines(character) else []),
-        observation_block(design),
+        observation_block(design, character),
         "[検査のしかた]\n"
         f"- shape_issues: 「{name}」として一目で読めない"
         + ("、変形先の参考の画像と形や構造が大きく違う" if has_object_image else "")
@@ -293,7 +293,7 @@ def _inspection_prompt(character: dict[str, Any], spec: dict[str, Any], layout: 
         _detail_lines(spec),
         "\n".join(state_lines(character) + ["- この指定で変えた体型と衣装は、公式画像と違っていても violations や missing に入れない。"]
                   if state_lines(character) else []),
-        observation_block(design),
+        observation_block(design, character),
         "[検査のしかた]\n"
         "- shape_issues: 輪郭が指定の形状でない、縦横比や厚みが大きく違う、顔の位置が違う、"
         "腕・脚・耳・尾の扱いが指定と違う場合に入れる。手・袖・脚・靴の収納や突出の違反には「手足: 」を付ける。"
