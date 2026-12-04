@@ -80,7 +80,7 @@ python -m src.pipeline.shape_pipeline --joint 58:0,42:0 --form corefolder --dry-
 ```
 
 - 形態を選ぶと、外見の要約（`ai_hints.forms.<形態>`）・公式の参照画像・観察と検査が、その形態のものになる。
-- 合同の全員の既定（`--form`）は、形態を持たない作品の子には当てない。1 体ずつの `form` は、その子に形態のデータが無ければ誤りとして返す。自然文で読み取った形態も、形態を持つ子にだけ当てる。
+- 合同の全員の既定（`--form`）は、選べる形態を持つ子にだけ当てる。豹変前後などの状態だけで姿が決まる子に個別の `humanoid` を渡すと、その子の通常の姿（指定があれば `state` の姿）を使う。個別に `corefolder` を指定して対応する形態がなければエラーを返す。自然文で読み取った形態は、該当する形態を持つ子に当てる。
 - 選べる形態は、コネクタの `shapechange_list_characters`（`forms`）と `dry_run`（`subjects[].form`・`selectable_forms`）に出る。
 - 短い `--joint` は形態を運べないので、1 体ずつ形態を変えるときは `--subjects` に書く（コネクタは自動で切り替える）。
 
@@ -179,7 +179,10 @@ python -m src.pipeline.shape_pipeline --badge 57 --object "花瓶" --face none -
 
 `--joint ID:形状,ID:形状` で 2〜4 体を 1 枚に描く。形状番号の代わりに物の名前を書くと、そのキャラクターは物品化になり、形状と物を混ぜられる（例: `--joint 26:ベッド,63:4`。物の名前に `,` と `:` は使えない）。キャラクターごとに顔・部位の割り当て・表情・尾の配置・状態・腕と脚を変えるときは、`--subjects` に JSON の配列で渡す（コネクタの `shapechange_generate_joint` は `subjects` の各項目に書く）。
 
+作品をまたぐ合同は、CLI・コネクタ・自然文でキャラクターごとに作品コード付きバッジを指定できる。`--work`（コネクタの `work`）は、作品コードを省いた番号や名前の検索に使う。
+
 ```sh
+python -m src.pipeline.shape_pipeline --joint NTS-78:4,SCG-NNE:4 --form corefolder --dry-run
 python -m src.pipeline.shape_pipeline --subjects '[{"id": "26", "object": "ベッド", "tail_layout": "ヘッドボードの左右から 3 本ずつ"}, {"id": "63", "object": "ソファ", "parts": {"arms": "肘掛け"}, "expression": "余裕のある温かい微笑み"}]' --composition scene --scene "寝室。ベッドの足元にソファを置く" --dry-run
 ```
 

@@ -216,10 +216,10 @@ class GenerateCharacterInput(_Common):
 
 
 class JointSubject(_Base):
-    id: str = Field(..., description="番号・バッジ、または名前の一部")
+    id: str = Field(..., description="番号・バッジ、または名前の一部。作品をまたぐ合同では作品コード付きバッジ（NTS-78、SCG-NNE など）")
     mode: Optional[int] = Field(None, ge=0, le=15, description="形状番号。object とどちらか一方を指定する")
     object: str = Field("", max_length=60, description="物品化の変形先の名前（例: ベッド）。mode とどちらか一方を指定する")
-    form: Optional[Form] = Field(None, description=_FORM + "。全員共通の form より優先する")
+    form: Optional[Form] = Field(None, description=_FORM + "。全員共通の form より優先する。選べる形態がない場合の humanoid は既定の姿を使う")
     state: str = Field("", max_length=200, description="このキャラクターの変形前の状態（単体生成の state と同じ）")
     face: Optional[Literal["keep", "none"]] = Field(None, description="物品化で顔を残すか。object のときだけ")
     arms: Optional[Limb] = Field(None, description="このキャラクターの腕の扱い（省くと全員の arms）")

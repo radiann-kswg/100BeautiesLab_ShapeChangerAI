@@ -47,8 +47,9 @@ def _instruction(text: str) -> str:
         "[言葉から形状番号への読み替え]\n形状番号が書かれていればそれを使い、無ければ次の表の代表を選ぶ。\n"
         f"{SHAPE_WORDS}\n\n"
         "[抜き出し方]\n"
-        "- subjects: 登場するキャラクターごとに 1 件。character は番号やバッジ（例: 85, 2B）があればそれ、"
-        "無ければ書かれている名前。mode は形状番号。形状が 1 つしか書かれていなければ全員に同じ番号を入れる。\n"
+        "- subjects: 登場するキャラクターごとに 1 件。character は番号やバッジ（例: 85, 2B, SCG-NNE）があればそれ、"
+        "無ければ書かれている名前。バッジに作品コードが付いていれば残す。"
+        "mode は形状番号。形状が 1 つしか書かれていなければ全員に同じ番号を入れる。\n"
         "- subjects[].form: そのキャラクターの変形前の形態。コアフォルダ（コアフォルダー・コアフォルダ姿・獣の姿）なら "
         "corefolder、ヒューマノイド（ヒューマノイド姿・人型・人の姿）なら humanoid。依頼文に書かれていなければ null。"
         "「2 人ともコアフォルダ姿」のように全員にかかる書き方なら、全員に同じ値を入れる。\n"
@@ -112,12 +113,8 @@ def parse_request(text: str, ask: Ask | None = None, work_key: str | None = None
         argv += [f"--part={key}={value}" for key, value in entry.get("parts", {}).items()]
         argv += [f"--{key.replace('_', '-')}={entry[key]}" for key in ("expression", "tail_layout") if key in entry]
     else:
-        # 合同生成は作品をまたげないため、作品キーを揃えられるものだけ受け付ける
-        works = {record["work_key"] for record, _ in subjects}
-        if len(works) > 1:
-            raise ValueError("別の作品のキャラクターを 1 枚に描く依頼は、合同では指定できません。")
         items = [{"id": badge(record), **item} for record, item in subjects]
-        argv = [f"--subjects={json.dumps(items, ensure_ascii=False)}", "--work", first["work_key"]]
+        argv = [f"--subjects={json.dumps(items, ensure_ascii=False)}"]
     layout = raw.get("layout") if raw.get("layout") in LAYOUTS else "single"
     if any("object" in item for _, item in subjects):
         layout = "single"                        # 物品化は 1 枚絵だけ

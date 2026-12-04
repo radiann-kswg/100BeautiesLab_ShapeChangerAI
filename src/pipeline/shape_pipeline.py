@@ -508,16 +508,13 @@ def joint_subjects(joint: str, states: str, subjects: str) -> list[dict[str, Any
 
 
 def _subject_form(record: dict[str, Any], entry: dict[str, Any], common: str | None, joint: bool) -> str | None:
-    """1 体ぶんの形態。合同では、キャラクターごとの form を全員共通の --form より優先する。
-
-    全員共通の --form は、形態を持たない作品のキャラクター（ほかの作品の子など）には当てない。
-    キャラクターごとに指定した form は、その子に形態が無ければ誤りとして返す。
-    """
-    if entry.get("form"):
-        return entry["form"]
-    if joint and common and not ((record.get("ai_hints") or {}).get("forms")):
-        return None
-    return common
+    """合同の共通形態と、キャラクターごとに指定された形態を解決する。"""
+    explicit = entry.get("form") or None
+    forms = (record.get("ai_hints") or {}).get("forms") or {}
+    if not joint or any(form in forms for form in dataset.FORMS):
+        return explicit or common
+    # 豹変前後などの状態だけを持つキャラクターは、個別の humanoid 指定でも通常の姿を使う。
+    return None if explicit == "humanoid" else explicit
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
