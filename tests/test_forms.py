@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 from pathlib import Path
@@ -72,6 +73,37 @@ def test_character_list_shows_selectable_forms():
     assert entries["NTS-58"]["forms"] == ["humanoid", "corefolder"]
     others = {entry["badge"]: entry for entry in tools.list_characters("SinisterChangingGirls")}
     assert "forms" not in others["SCG-AW"]
+
+
+def test_joint_connector_resolves_badges_and_forms_across_works():
+    subjects = [{"id": "NTS-78", "mode": 4, "form": "corefolder"},
+                {"id": "SCG-NNE", "mode": 4, "form": "humanoid"}]
+    for entries, work in ((subjects, "NumberTales"), (subjects[::-1], "SinisterChangingGirls")):
+        params = server.GenerateJointInput(subjects=entries, work=work, dry_run=True)
+        preview = json.loads(asyncio.run(server.shapechange_generate_joint(params)))
+        assert preview["status"] == "dry_run", preview.get("message")
+        by_name = {item["character"]: item for item in preview["subjects"]}
+        assert list(by_name) == (["78(ナナハ)", "錦野 舞"] if work == "NumberTales" else ["錦野 舞", "78(ナナハ)"])
+        assert by_name["78(ナナハ)"]["form"] == "corefolder"
+        assert any("/corefolder/" in ref["source"] for ref in by_name["78(ナナハ)"]["references"])
+        assert by_name["錦野 舞"]["form"] is None
+        assert any("/Works_SinisterChangingGirls/" in ref["source"] for ref in by_name["錦野 舞"]["references"])
+
+
+def test_joint_common_form_skips_state_only_characters():
+    result = shape_pipeline.preview(["--joint", "NTS-78:4,SCG-NNE:4", "--form", "corefolder"])
+    assert _forms(result) == ["corefolder", None]
+
+
+def test_natural_joint_keeps_the_requested_badges_across_works():
+    subjects = [{"character": "NTS-78", "mode": 4, "form": "corefolder"},
+                {"character": "SCG-NNE", "mode": 4, "form": "humanoid"}]
+    for order in (subjects, subjects[::-1]):
+        preview = shape_pipeline.preview(["--natural", "ナナハと錦野舞を球にする", "--work=NumberTales"],
+                                         ask=lambda *_: {"subjects": order})
+        assert [item["badge"] for item in preview["interpretation"]["subjects"]] == [
+            item["character"] for item in order]
+        assert _forms(preview) == ["corefolder" if item["character"] == "NTS-78" else None for item in order]
 
 
 def test_natural_request_reads_the_form_of_each_character():

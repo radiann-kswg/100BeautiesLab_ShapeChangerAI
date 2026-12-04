@@ -67,6 +67,12 @@ python -m src.mcp_server                                             # コネク
 - `VRCShader_ShapeChange/` は公開用のシェーダーパッケージで、モデルや検証用のデータを含まない。VM はこのサブモジュールをそのまま取得する。Cloud Run のイメージには、`python -m src.shape.vm_bundle <空のフォルダー>` が書き出すシェーダーの 2 ファイルだけを入れる。シェーダーの開発用リポジトリ（`VRCShader_ShapeChange-Develop`）の作業コピーにはモデルや検証用のデータがあるので、VM にもイメージにも置かない。
 - `src/` を変更したとき、サブモジュールを更新したときは `tests/` のテストを実行する（生成 API は呼ばない）。
 
+## VisionReview の運用
+
+- 画像の検査・採点・比較を追加する前に、[VisionReview](https://github.com/radiann-kswg/100BeautiesLab_VisionReview) に同等の処理があるか確かめる。同等の処理があれば `beauty_review` の既存 API を使う。合同の識別要素検査、左右修正の比較、清書の採否、画像に見える個数の計測など、両パイプラインで共通に使う処理は VisionReview に置く。
+- VisionReview へは利用側から Vision 関数を渡す。API 接続、モデル選択、作品・形状ごとの検査条件、実行ログは利用側で管理する。
+- `requirements.txt` では VisionReview の公開コミット SHA を固定する。共通処理を変えたときは、VisionReview と両パイプラインの関連する回帰テストを実行する。
+
 ## 著作物の扱い
 
 - AI に渡す素材は、出典・作者・権利条件と、使用するサービスでの対象用途を確認して選ぶ。ラジアン（柏木主税）の作品に含まれる第三者の素材にも同じ確認を行う。

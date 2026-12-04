@@ -1423,12 +1423,6 @@ def test_joint_accessory_mixup_edits_only_the_wrong_wearer_before_redraw():
         assert log["stages"]["stage5"]["retries"] == result["final_retries"]
 
 
-if __name__ == "__main__":
-    from _runner import run_module_tests
-
-    run_module_tests(globals())
-
-
 def test_declared_no_number_form_draws_no_number():
     """この形態に番号の印字なしと宣言された子は、番号を描かない子として扱う（CreationsDB #93）。"""
     from src.utils.dataset import find_character, summarize_character
@@ -1468,3 +1462,9 @@ def test_number_cue_is_dropped_for_a_form_without_number():
     # 番号のある形態の子は、選んだとおり残る
     shown = summarize_character(find_character(badge="57"), "corefolder")
     assert cue_rules.drop_absent_number({"cues": ["number"], "warnings": []}, shown) == {"cues": ["number"], "warnings": []}
+
+
+if __name__ == "__main__":
+    from _runner import run_module_tests
+
+    run_module_tests(globals())
