@@ -13,7 +13,7 @@
 ## エージェントから開く
 
 - **Codex** では、このリポジトリのローカルフォルダーを選んでチャットを開始します。Claude Desktop と共通の [AGENTS.md](AGENTS.md) が自動で読み込まれます。 [Codex の設定ガイド](https://learn.chatgpt.com/docs/agent-configuration/agents-md)
-- **Claude Code** では `/memory` で [AGENTS.md](AGENTS.md) と [SOUL.md](SOUL.md) が読み込まれたか確認できます。 [Claude Code の設定ガイド](https://code.claude.com/docs/en/memory#import-additional-files)
+- **Claude Code** では [CLAUDE.md](CLAUDE.md) が自動で読み込まれ、その案内に従って [AGENTS.md](AGENTS.md) と [SOUL.md](SOUL.md) を最初に読みます。`/memory` で CLAUDE.md が読み込まれたか確認できます。 [Claude Code の設定ガイド](https://code.claude.com/docs/en/memory)
 - **Claude Desktop の Cowork** では Projects → ＋ → Use an existing folder でルートを指定します。既存のプロジェクトには「コンテキスト」からローカルフォルダーをリンクできます。指示欄に [CLAUDE.Cowork.md](CLAUDE.Cowork.md) の設定文を入れてください。 [Cowork のプロジェクトガイド](https://support.claude.com/en/articles/14116274-organize-your-tasks-with-projects-in-claude-cowork)
 - **GitHub Copilot** では、VS Code でルートを開き、Copilot Chat の応答の参照一覧で設定ファイルを確認できます。 [GitHub Copilot の設定ガイド](https://docs.github.com/en/copilot/reference/custom-instructions-support)
 
