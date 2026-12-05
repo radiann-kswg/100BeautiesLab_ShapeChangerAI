@@ -13,7 +13,7 @@
 | エージェント | 共通運用の読み込み経路 |
 | --- | --- |
 | Codex | このリポジトリを開くとルートの `AGENTS.md` を自動で読み込む。実装・検証、画像生成・編集、生成環境の確認では [CODEX.md](CODEX.md) も読む |
-| Claude Code / Claude Desktop の Code | [CLAUDE.md](CLAUDE.md) のインポートで `AGENTS.md` と `SOUL.md` を読み込む |
+| Claude Code / Claude Desktop の Code | 自動で読み込まれる [CLAUDE.md](CLAUDE.md) の案内に従い、最初の応答の前に `AGENTS.md` と `SOUL.md` を開いて読む（`@` インポートは使わない） |
 | Claude Desktop の Cowork | [CLAUDE.Cowork.md](CLAUDE.Cowork.md) のプロジェクト指示で `AGENTS.md` を読む |
 | GitHub Copilot | [.github/copilot-instructions.md](.github/copilot-instructions.md) から `AGENTS.md` を読む |
 | その他のエージェント | リポジトリのルートを開き、`AGENTS.md` を作業指示として読む |
