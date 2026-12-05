@@ -11,6 +11,7 @@ import io
 import json
 import sys
 import tempfile
+from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 
@@ -133,6 +134,65 @@ def test_joint_prompt_scopes_work_restrictions_to_each_subject():
 def test_inspection_includes_common_violations():
     line = content_policy.inspection_line(content_policy.for_work("#Works_NumberTales", [], _POLICY))
     assert "全作品共通の違反行為（R18G に過度に抵触する二次創作）" in line and "禁止事項" in line
+    assert "趣味や娯楽としてのタロット占い" not in line
+
+
+def test_joint_screening_distinguishes_hobby_tarot_from_recruitment():
+    nts, scg = "#Works_NumberTales", "#Works_SinisterChangingGirls"
+    label, english = "思想／政治／宗教への関与", "Social/Religious Thought"
+    policy = deepcopy(_POLICY)
+    policy["by_work"][nts]["permit_required"].append(_item(label, english, "許可が必要"))
+    policy["by_work"][scg]["prohibited"].append(_item(label, english, "NG（※9）"))
+    hobby = "月明かりの寝室で、舞とナナハが趣味でタロット占いをする"
+    recruitment = "舞がタロットカードを使ってナナハを宗教団体に勧誘する"
+    reason = "タロットカードを使った入信の勧誘"
+
+    for scene, permits, hits in (
+        (hobby, [], []),
+        (recruitment, [], [{"item": label, "reason": reason}]),
+        (recruitment, [label], [{"item": label, "reason": reason}]),
+    ):
+        argv = tools.build_argv({"subjects": [{"id": "NTS-78", "mode": 0, "form": "humanoid"},
+                                              {"id": "SCG-NNE", "mode": 0, "form": "humanoid"}],
+                                 "scene": scene, "composition": "scene", "permits": permits,
+                                 "tripo_check": False, "skip_canva": True})
+        with patch.object(content_policy, "load", return_value=policy):
+            plan = shape_pipeline.build_plan(shape_pipeline.parse_args(argv), argv)
+        vision = _vision({"hits": hits})
+        if hits:
+            generator = _Generator()
+            try:
+                shape_pipeline.execute(plan, generate=generator, vision=vision)
+            except shape_pipeline.PipelineInputError as err:
+                assert reason in str(err)
+            else:
+                raise AssertionError("宗教団体への勧誘を止めなかった")
+            assert not generator.calls
+        else:
+            result = shape_pipeline.screen_content(plan, vision)
+            assert result["hits"] == [] and f"場面: {scene}" in result["requests"]
+
+        prompt, = vision.seen
+        rules, request = prompt.split("[依頼の内容]", 1)
+        nts_rules, scg_rules = rules.split(f"[{scg}（", 1)
+        assert f"[{nts}（" in nts_rules and f"場面: {scene}" in request
+        assert (f"permit_required: {label}（{english}）" in nts_rules) == (not permits)
+        assert f"prohibited: {label}（{english}）" in scg_rules
+        if permits:
+            assert f"依頼者が許可を明示した項目（判定しない）: {label}（{english}）" in nts_rules
+
+        clarification = "趣味や娯楽としてのタロット占い"
+        assert "過剰な関与" in prompt and clarification in prompt and "入信の勧誘" in prompt
+        assert "状態変化／形状変化」で判断する" in prompt
+        joint_prompt = shape_pipeline.describe_plan(plan)["joint_preview"]["prompt"]
+        assert joint_prompt.count(clarification) == 1
+        for subject in plan.subjects:
+            inspection = content_policy.inspection_line(subject.character["content_restrictions"])
+            expected = not permits or subject.character["work_key"] == scg
+            assert (clarification in subject.prompt) == expected
+            assert (clarification in inspection) == expected
+            assert "依頼した形状変化・物品化そのもの" in subject.prompt
+            assert "依頼した形状変化・物品化そのもの" in inspection
 
 
 def test_malformed_screening_answer_is_not_approval():
