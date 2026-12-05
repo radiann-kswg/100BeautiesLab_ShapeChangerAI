@@ -56,9 +56,27 @@ def test_characters_are_found_by_their_index_badge():
     # 識別子 "W" は DB をまたいで重なる。バッジ "W" は #DB_Primary、"AW" は #DB_Regioministrators
     assert dataset.find_character(badge="SCG-W")["db_key"] == "#DB_Primary"
     assert dataset.find_character(badge="SCG-AW")["db_key"] == "#DB_Regioministrators"
+    by_badge: dict[str, list[dict]] = {}
     for record in dataset.get_characters():
-        found = dataset.find_character(badge=dataset.full_badge(record))
-        assert dataset.character_slug(found) == dataset.character_slug(record), dataset.full_badge(record)
+        by_badge.setdefault(dataset.full_badge(record), []).append(record)
+    for badge, records in by_badge.items():
+        if len(records) == 1:
+            found = dataset.find_character(badge=badge)
+            assert dataset.character_slug(found) == dataset.character_slug(records[0]), badge
+            continue
+        # 上流で同じ索引を持つ別 DB のレコード（運命線探偵のカード #DB_Primary とその持ち主 #DB_PrimaryDealer の
+        # FLI-D79 / D80。2026-12-05 に持ち主の DB が AI_Optout: null で許可された）は、推測で選ばず複数該当で止め、
+        # 作品を添えた名前で本人に届く
+        assert len({r["work_key"] for r in records}) == 1 and len({r["db_key"] for r in records}) == len(records), badge
+        try:
+            dataset.find_character(badge=badge)
+        except dataset.CharacterLookupError as err:
+            assert "複数のキャラクターが該当" in str(err), badge
+        else:
+            raise AssertionError(f"{badge} が 1 件に決まった")
+        for record in records:
+            found = dataset.find_character(name=dataset.display_name(record), work_key=record["work_key"])
+            assert (found["db_key"], found["id"]) == (record["db_key"], record["id"]), badge
 
 
 def test_natural_parser_preserves_the_full_badge_when_building_arguments():
