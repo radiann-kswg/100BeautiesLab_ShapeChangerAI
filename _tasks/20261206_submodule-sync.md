@@ -74,3 +74,9 @@ d4242b54 SASSコンパイル
 - 影響判定: 生成ゲートは `ai_training.allowed` を読むだけで、代表参照は上流が選んだ `preferred_reference_images` を使うため、ゲートと参照選定の変更は不要。テストで `test_dataset_gate.py::test_characters_are_found_by_their_index_badge` が失敗: 運命線探偵のカード (#DB_Primary 32 / 33) と、今回新たに許可された持ち主 (#DB_PrimaryDealer 10 / 11: 錦野 舞・錦野 歌嫁) が同じ索引 Card (Dealer 79 / 80) を持ち、バッジ `FLI-D79` / `FLI-D80` が 2 件ずつに当たる。`find_character` は推測で選ばず複数該当で止める（fail-closed）ので、実装の振る舞いは正しいと判断。
 - 実施した変更: `tests/test_dataset_gate.py` の「許可キャラクターは全員バッジ 1 語で本人に届く」の確認を、上流で同じ索引を持つ別 DB のレコードについては「複数該当で止まり、作品を添えた名前で本人に届く」ことの確認に変えた。src は変更なし。
 - テスト: 課金 API キーを空にして `python -m pytest tests -q` → 修正前 1 failed / 202 passed、修正後 203 passed。テストファイル 1 本ずつのスクリプト実行（デプロイと同じ形）も全件通過。VisionReview は requirements.txt の固定 SHA (f897a76) をローカル clone からインストールして実行（archive の URL は 403 で取得できなかったため）。
+
+### PR #66 のレビュー対応
+
+- Codex（P2）の指摘: 自然文の入口（`natural_parser.parse_request`）は読み取ったキャラクターを `--badge <作品コード付きバッジ>`（合同は `--subjects[].id`）に戻すため、バッジが重なる FLI-D79 / D80 のレコードは名前で正しく読み取っても実行時に複数該当で止まる。妥当と判断。
+- 実施した変更: `natural_parser._selector()` を追加。バッジで本人に届かないレコードは作品を添えた名前で指す（単体は `--name` と `--work`、合同は `--subjects` の `id` に名前を入れ `--work` を添える。別々の作品の該当レコードを合同にするとエラー）。`tests/test_dataset_gate.py` に自然文→引数→再解決の往復確認（単体・合同）を追加。`src/README.md` の合同の節に説明を追記。
+- テスト: `python -m pytest tests -q` → 203 passed。テストファイル 1 本ずつのスクリプト実行も全件通過。

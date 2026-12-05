@@ -77,6 +77,32 @@ def test_characters_are_found_by_their_index_badge():
         for record in records:
             found = dataset.find_character(name=dataset.display_name(record), work_key=record["work_key"])
             assert (found["db_key"], found["id"]) == (record["db_key"], record["id"]), badge
+            # 自然文の依頼を引数に変えても本人に届く（単体は --name と --work、合同は --subjects の id と --work）
+            _assert_natural_round_trip(record)
+
+
+def _argv_value(argv: list[str], flag: str) -> str | None:
+    return argv[argv.index(flag) + 1] if flag in argv else None
+
+
+def _assert_natural_round_trip(record: dict) -> None:
+    key = (record["work_key"], record["db_key"], record["id"])
+    name = dataset.display_name(record)
+    single = parse_request(f"{name} を真球に", ask=lambda *_: {"subjects": [{"character": name, "mode": 4}]},
+                           work_key=record["work_key"])["argv"]
+    work = _argv_value(single, "--work")
+    if "--badge" in single:
+        found = dataset.find_character(badge=_argv_value(single, "--badge"), work_key=work)
+    else:
+        found = dataset.find_character(name=_argv_value(single, "--name"), work_key=work)
+    assert (found["work_key"], found["db_key"], found["id"]) == key, single
+    # 合同の相手は別作品のキャラクター（作品コード付きのバッジで指す）
+    joint = parse_request(f"{name} と 57 を真球に", ask=lambda *_: {"subjects": [
+        {"character": name, "mode": 4}, {"character": "NTS-57", "mode": 4}]}, work_key=record["work_key"])["argv"]
+    items = json.loads(next(arg for arg in joint if arg.startswith("--subjects=")).split("=", 1)[1])
+    hits = [dataset.find_any(str(item["id"]), _argv_value(joint, "--work")) for item in items]
+    assert (hits[0]["work_key"], hits[0]["db_key"], hits[0]["id"]) == key, joint
+    assert dataset.character_slug(hits[1]) == "NumberTales-57", joint
 
 
 def test_natural_parser_preserves_the_full_badge_when_building_arguments():
