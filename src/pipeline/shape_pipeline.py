@@ -49,6 +49,7 @@ from ..shape import cues as cue_rules
 from ..shape.modes import APPENDAGE_CHOICES, LIMB_CHOICES, build_shape_spec, from_corefolder
 from ..shape.objects import FACE_CHOICES, PARTS, apply_details, build_object_spec, is_object, parse_parts, shape_label
 from ..shape.vrc_source import MODE_COUNT, ShaderSource, ShapeSourceError, load_shader_source, shapechange_root
+from ..openai.vision import retries as vision_retries
 from ..utils import content_policy, dataset
 from ..utils.paths import build_run_dir, default_output_base, git_commit, project_root, references_dir
 from ..utils.provider import GenerationResult, ProviderError
@@ -804,6 +805,7 @@ def screen_content(plan: Plan, vision: Vision) -> dict[str, Any] | None:
     if not restrictions:
         return None
     requests = _request_lines(plan)
+    mark = len(vision_retries())
     try:
         hits = content_policy.screen(requests, restrictions, vision)
     except (ProviderError, ValueError) as err:
@@ -818,7 +820,7 @@ def screen_content(plan: Plan, vision: Vision) -> dict[str, Any] | None:
     return {"requests": requests, "hits": [],
             "permitted": sorted({name for restriction in restrictions for name in restriction["permitted"]}),
             "works": sorted({restriction["work_key"] for restriction in restrictions}),
-            "policy": content_policy.version()}
+            "policy": content_policy.version(), "retries": len(vision_retries()) - mark}
 
 
 def execute(
@@ -842,6 +844,7 @@ def execute(
     else:
         vision_model = "injected"
 
+    retry_mark = len(vision_retries())
     screening = screen_content(plan, vision)
     run_dir = build_run_dir(args.provider, plan.run_label, plan.output_base)
     first = plan.subjects[0]
@@ -885,6 +888,8 @@ def execute(
                                "status": "failed", "finals": [], "errors": [], "stages": {}}
 
     def finish(status: str, finals: list[Path], errors: list[str], extra: dict[str, Any]) -> dict[str, Any]:
+        # Vision に断られて聞き直した回数と目的（内容判定・画像の検査）。判定の追跡用（#62）
+        extra = {**extra, "vision_retries": vision_retries()[retry_mark:]}
         finalize_run_logs(run_dir, status=status, errors=errors,
                           results=[{"file": name, "status": "ok"} for name in _relative(finals, run_dir)],
                           extra=extra)

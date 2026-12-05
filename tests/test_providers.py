@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import base64
+import contextlib
+import io
 import os
 import sys
 import tempfile
@@ -141,6 +143,42 @@ def test_vision_asks_once_more_after_a_refusal():
         assert result == expected and len(calls) == 2
         first, second = (call["messages"][0]["content"] for call in calls)
         assert first[0]["text"] == "数えて" and second[0]["text"].startswith("[補足]") and second[1:] == first[1:]
+        # 画像の検査の聞き直しでも、ガイドラインの禁止事項を検査の範囲から落とさない（#62）
+        assert "禁止事項を含む" in second[0]["text"] and "形・色・数だけ" not in second[0]["text"]
+
+
+def test_vision_retry_keeps_the_purpose_of_text_only_screening_and_is_recorded():
+    # #62: 画像の無い内容判定の聞き直しに、画像の品質検査の補足を付けていた
+    from src.openai import vision
+
+    calls: list = []
+    answers = ["I'm sorry, I can't help with that.", '{"hits": []}']
+
+    class Completions:
+        def create(self, **kwargs):
+            calls.append(kwargs)
+            message = types.SimpleNamespace(content=answers.pop(0), refusal=None)
+            return types.SimpleNamespace(choices=[types.SimpleNamespace(message=message, finish_reason="stop")])
+
+    module = types.ModuleType("openai")
+    module.OpenAI = lambda **kw: types.SimpleNamespace(chat=types.SimpleNamespace(completions=Completions()))
+    original = sys.modules.get("openai")
+    sys.modules["openai"] = module
+    try:
+        before = len(vision.retries())
+        with _Env(OPENAI_API_KEY="k"), contextlib.redirect_stdout(io.StringIO()):
+            assert vision.ask_json("ガイドラインに反しないかを判定", []) == {"hits": []}
+        recorded = vision.retries()[before:]
+    finally:
+        if original is None:
+            sys.modules.pop("openai", None)
+        else:
+            sys.modules["openai"] = original
+    retry = calls[1]["messages"][0]["content"]
+    assert len(retry) == 1 and retry[0]["text"].endswith("ガイドラインに反しないかを判定")
+    assert "二次創作ガイドラインに反しないかを判定する作業" in retry[0]["text"]
+    assert "画像" not in retry[0]["text"].split("\n\n")[0].replace("イラスト", "")
+    assert recorded == [{"purpose": "content_screening", "reason": "stop I'm sorry, I can't help with that."}]
 
 
 def test_vision_sends_labelled_images_and_requires_a_json_object():
