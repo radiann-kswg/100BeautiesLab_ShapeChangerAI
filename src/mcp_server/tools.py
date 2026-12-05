@@ -16,7 +16,7 @@ from typing import Any, Callable
 from ..pipeline import shape_pipeline
 from ..shape.modes import build_shape_spec
 from ..shape.vrc_source import MODE_COUNT, load_shader_source
-from ..utils import dataset
+from ..utils import content_policy, dataset
 from ..utils.paths import default_output_base
 from . import output_sink
 from .jobs import MANAGER
@@ -162,6 +162,7 @@ def iterate_argv(run_id: str, revisions: list[str], overrides: dict[str, Any],
 
     起点の実行が手元に無ければ（サーバーが止まって ``outputs/`` が消えたあと）、GCS から戻す。
     前回の入力画像・変更点・単発の指定は引き継がない（前回の起点や赤入れは、前回の絵に対するもの）。
+    許可（``overrides["permits"]``）は、None なら前回のまま引き継ぎ、リストなら入れ替え、[] なら外す。
     ``changes`` / ``subject_changes`` は描き方の指定の上書き（:func:`apply_changes`）。上書きは ``--overrides`` で記録する。
     """
     name = Path(run_id).name
@@ -176,6 +177,15 @@ def iterate_argv(run_id: str, revisions: list[str], overrides: dict[str, Any],
     previous = _without(previous, flags=("--quick", "--dry-run", "--tripo-check", "--no-tripo-check"),
                         options=("--images", "--iterate-from", "--revisions", "--retry-of", "--overrides"))
     previous, record = apply_changes(previous, changes or {}, subject_changes)
+    # 許可は、省けば前回のものをそのまま引き継ぎ（対象もそのまま。範囲を広げない）、渡せば入れ替える。[] は明示の解除
+    overrides = dict(overrides)
+    permits = overrides.pop("permits", None)
+    if permits is not None:
+        before = list(shape_pipeline.build_parser().parse_known_args(previous)[0].permit)
+        previous = _without(previous, flags=(), options=("--permit",))
+        overrides["permits"] = permits
+        if sorted(before) != sorted(permits):
+            record["permits"] = {"before": before, "after": list(permits)}
     return previous + build_argv({"iterate_from": name, "revisions": revisions, **overrides,
                                   "overrides": json.dumps(record, ensure_ascii=False) if record else None})
 
@@ -207,8 +217,30 @@ def _keeps_runs_remotely() -> bool:
     return output_sink.current_sink() != "local"
 
 
+#: Stage 3 のラフは、ガイドラインの内容検査より前の画像。リンクを作らず、枚数だけを返す。
+PRE_INSPECTION_NOTE = "内容検査前のラフのため、リンクを返しません（内容検査を通ったラフは stage4 に載ります）"
+
+
+def _released_finals(summary: dict[str, Any]) -> list[str]:
+    """完成画像のうち、内容判定が外へ出してよいもの（content_policy.releasable）だけを返す。
+
+    パイプラインが外した画像は ``finals`` に入らないが、念のため判定の無い画像もここで止める（#62）。
+    """
+    review = summary.get("content_review") or {}
+    run_dir = Path(summary.get("run_dir") or "")
+    released = []
+    for path in summary.get("finals") or []:
+        key = Path(path).relative_to(run_dir).as_posix() if run_dir.parts and Path(path).is_relative_to(run_dir) else path
+        if content_policy.releasable(review.get(key)):
+            released.append(path)
+        else:
+            summary.setdefault("withheld", {})[key] = "内容判定の記録がありません"
+    return released
+
+
 def _publish(summary: dict[str, Any]) -> dict[str, Any]:
     label = DRIVE_LABEL_PREFIX + summary["run_id"]
+    summary["finals"] = _released_finals(summary)
     summary["outputs"] = output_sink.publish(summary["finals"], run_label=label)
     summary["sink"] = output_sink.current_sink()
     return summary
@@ -220,6 +252,11 @@ def submit(kind: str, argv: list[str], *, pipeline: Callable[..., dict[str, Any]
     job_id = uuid.uuid4().hex[:12]
 
     def on_stage(stage: str, paths: list[Path], run_dir: Path) -> None:
+        # Stage 4 はパイプラインが内容検査を通ったラフだけを渡す。Stage 3 のラフは検査前なのでリンクを作らない
+        if stage == "stage3":
+            MANAGER.update_partial_result(job_id, stage, {"count": len(paths), "intermediate": [],
+                                                          "note": PRE_INSPECTION_NOTE}, str(run_dir))
+            return
         published = output_sink.publish_intermediate(
             [str(path) for path in paths], run_label=f"{DRIVE_LABEL_PREFIX}{run_dir.name}_{stage}")
         MANAGER.update_partial_result(job_id, stage, {"count": len(paths), "intermediate": published}, str(run_dir))
@@ -286,9 +323,8 @@ def run_logs(run_id: str) -> dict[str, Any]:
         return {"status": "not_found", "message": f"実行 {run_id} が見つかりません。"}
     meta = json.loads(meta_file.read_text(encoding="utf-8"))
     read = lambda path: path.read_text(encoding="utf-8") if path.is_file() else None  # noqa: E731
-    intermediates = sorted(
-        str(path) for stage in ("stage3_rough", "stage4_correct") for path in run_dir.rglob(f"{stage}/*")
-        if path.suffix.lower() in _IMAGE_SUFFIXES)
+    inspections = [json.loads(path.read_text(encoding="utf-8"))
+                   for path in sorted(run_dir.rglob("stage4_correct/analysis_log.json"))]
     return {
         "run_id": run_dir.name,
         "meta": meta,
@@ -296,11 +332,25 @@ def run_logs(run_id: str) -> dict[str, Any]:
         "notes": read(run_dir / "notes.md"),
         "observations": [json.loads(path.read_text(encoding="utf-8"))
                          for path in sorted(run_dir.rglob("stage2_reference/observation.json"))],
-        "inspections": [json.loads(path.read_text(encoding="utf-8"))
-                        for path in sorted(run_dir.rglob("stage4_correct/analysis_log.json"))],
+        "inspections": inspections,
         "intermediate": output_sink.publish_intermediate(
-            intermediates, run_label=f"{DRIVE_LABEL_PREFIX}{run_dir.name}_logs"),
+            _released_roughs(run_dir), run_label=f"{DRIVE_LABEL_PREFIX}{run_dir.name}_logs"),
+        "intermediate_note": "内容検査を通ったラフだけのリンクです（検査前のラフ・禁止事項が残ったラフは出しません）",
     }
+
+
+def _released_roughs(run_dir: Path) -> list[str]:
+    """Stage 4 の内容検査を通ったラフ（検査の記録に判定がある画像）だけを返す。検査前・禁止事項・未検査の画像は出さない。"""
+    released = []
+    for log in sorted(run_dir.rglob("stage4_correct/analysis_log.json")):
+        root = log.parent.parent
+        for entry in json.loads(log.read_text(encoding="utf-8")):
+            path = root / str(entry.get("result") or "")
+            if (entry.get("result") and content_policy.releasable(entry.get("content"))
+                    and path.resolve().is_relative_to(run_dir.resolve()) and path.suffix.lower() in _IMAGE_SUFFIXES
+                    and path.is_file()):
+                released.append(str(path))
+    return sorted(dict.fromkeys(released))
 
 
 def refresh_canva_token() -> dict[str, Any]:
