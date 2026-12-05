@@ -13,7 +13,7 @@
 | エージェント | 共通運用の読み込み経路 |
 | --- | --- |
 | Codex | このリポジトリを開くとルートの `AGENTS.md` を自動で読み込む。実装・検証、画像生成・編集、生成環境の確認では [CODEX.md](CODEX.md) も読む |
-| Claude Code / Claude Desktop の Code | [CLAUDE.md](CLAUDE.md) のインポートで `AGENTS.md` と `SOUL.md` を読み込む |
+| Claude Code / Claude Desktop の Code | 自動で読み込まれる [CLAUDE.md](CLAUDE.md) の案内に従い、最初の応答の前に `AGENTS.md` と `SOUL.md` を開いて読む（`@` インポートは使わない） |
 | Claude Desktop の Cowork | [CLAUDE.Cowork.md](CLAUDE.Cowork.md) のプロジェクト指示で `AGENTS.md` を読む |
 | GitHub Copilot | [.github/copilot-instructions.md](.github/copilot-instructions.md) から `AGENTS.md` を読む |
 | その他のエージェント | リポジトリのルートを開き、`AGENTS.md` を作業指示として読む |
@@ -78,6 +78,7 @@ python -m src.mcp_server                                             # コネク
 - AI に渡す素材は、出典・作者・権利条件と、使用するサービスでの対象用途を確認して選ぶ。ラジアン（柏木主税）の作品に含まれる第三者の素材にも同じ確認を行う。
 - ラジアン（柏木主税）以外の著作物は、AI 学習・追加学習や二次生成（画像参照・画像編集を含む）に使わない。例外は、その用途を権利者が明示的に許諾し、利用規約を満たし、ユーザーが今回の依頼で使用を指定した場合に限る。許諾の範囲が確認できない素材は AI に渡さない。
 - CreationsDB の収録キャラクターは `AI_Optout` と CreationsAI の `ai_training.allowed` を照合する。拒否設定のあるレコードと参照素材は学習・生成入力から除外する。`ai_training.allowed: true` の場合も、上記の権利条件とサービスへの入力可否を確認する。
+- 未公開の創作内容（キャラクター設定・台詞・ストーリー・固有用語など）を自動生成しない。創作内容はユーザーが手動で入力・監修する。プロンプトに書く人物設定は、原設定と今回の依頼にあるものに限る。
 - Unity の作例を参考にするときは、球体・平面などの一般的な形状、姿勢、部位配置を自分の言葉で記述する。第三者のモデル・テクスチャ・レンダーはローカルでの閲覧にとどめる。
 
 ## 出力と記録
