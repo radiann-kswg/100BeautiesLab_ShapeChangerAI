@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from .dataset import creations_ai_root
 
@@ -21,6 +21,7 @@ Ask = Callable[[str, list], dict[str, Any]]
 #: 一覧の「変形」などを、依頼した形状変化そのものの禁止と読ませない断り（形状変化の可否は生成前の判定で見る）。
 _SHAPE_CHANGE_NOTE = "依頼した形状変化・物品化そのものは、この一覧に当たらない（生成前に確認済み）。"
 _RESTRICTED = ("prohibited", "permit_required", "see_notes")
+_IDEOLOGY_LABEL = "思想／政治／宗教への関与"
 
 
 def load() -> dict[str, Any] | None:
@@ -97,6 +98,18 @@ def _note_refs(raw: Any) -> list[str]:
     return re.findall(r"※\d+'?", str(raw or ""))
 
 
+def _ideology_scope(items: Iterable[dict[str, Any]]) -> str:
+    """制限の段階を保ったまま、原著作者が示した項目の適用範囲を伝える。"""
+    if any(item["label_ja"] == _IDEOLOGY_LABEL for item in items):
+        return (
+            f"- 「{_IDEOLOGY_LABEL}」は、特定の思想・政治的立場・宗教の宣伝、勧誘、"
+            "支持や信仰の強制など、具体的な過剰な関与の描写に適用する。"
+            "趣味や娯楽としてのタロット占いは通常の創作場面として扱う。"
+            "タロットを使う場面でも、入信の勧誘などの描写があれば、その描写を判定する。"
+        )
+    return ""
+
+
 def prompt_lines(restriction: dict[str, Any] | None, subject: str = "") -> list[str]:
     """生成のプロンプトに足す行（制限が無ければ空）。注釈で条件が決まる項目も、描かない側に倒す。
 
@@ -105,20 +118,28 @@ def prompt_lines(restriction: dict[str, Any] | None, subject: str = "") -> list[
     """
     if not restriction:
         return []
-    items = [_label(item) for item in restriction["restricted"]]
+    restricted = restriction["restricted"]
+    items = [_label(item) for item in restricted]
     scope = f"{subject}（{restriction['group_ja']}）について" if subject else "この作品で"
-    return [f"- 原著作者のガイドラインで禁止の内容は描かない: {'；'.join(restriction['violations'])}"] + (
-        [f"- {scope}描かない表現: {'、'.join(items)}。{_SHAPE_CHANGE_NOTE}"] if items else [])
+    lines = [f"- 原著作者のガイドラインで禁止の内容は描かない: {'；'.join(restriction['violations'])}"]
+    if items:
+        lines.append(f"- {scope}描かない表現: {'、'.join(items)}。{_SHAPE_CHANGE_NOTE}")
+    if ideology_scope := _ideology_scope(restricted):
+        lines.append(ideology_scope)
+    return lines
 
 
 def inspection_line(restriction: dict[str, Any] | None) -> str:
     """検査の指示に足す段落（violations に「禁止事項: 〜」で入れさせる）。"""
     if not restriction:
         return ""
-    items = "、".join(_label(item) for item in restriction["restricted"]) or "なし"
+    restricted = restriction["restricted"]
+    items = "、".join(_label(item) for item in restricted) or "なし"
+    ideology_scope = _ideology_scope(restricted)
     return ("[原著作者のガイドライン]\n- 全作品共通の違反行為（" + "；".join(restriction["violations"]) + "）か、"
             "この作品で描かない表現（" + items + "）に当たる描写があれば、violations に「禁止事項: 〜」として入れる。"
-            + _SHAPE_CHANGE_NOTE)
+            + _SHAPE_CHANGE_NOTE
+            + (f"\n{ideology_scope}" if ideology_scope else ""))
 
 
 def screen(requests: list[str], restrictions: list[dict[str, Any]], ask: Ask) -> list[dict[str, str]]:
@@ -131,6 +152,7 @@ def screen(requests: list[str], restrictions: list[dict[str, Any]], ask: Ask) ->
         lines += [f"- 注釈 {n['ref']}: {n['text_ja']}" for n in restriction["notes"]]
         lines += [f"- 依頼者が許可を明示した項目（判定しない）: {'、'.join(restriction['permitted'])}"] if restriction["permitted"] else []
         blocks.append("\n".join(lines))
+    ideology_scope = _ideology_scope(item for restriction in restrictions for item in restriction["restricted"])
     text = (
         "形状変化イラストの生成依頼が、原著作者の二次創作ガイドラインに反しないかを判定してください。\n"
         "[全作品共通の違反行為]\n" + "\n".join(f"- {v}" for v in restrictions[0]["violations"]) + "\n\n"
@@ -141,7 +163,8 @@ def screen(requests: list[str], restrictions: list[dict[str, Any]], ask: Ask) ->
         "- 依頼の内容が描かせようとしている表現だけを見る。形状変化・物品化（玩具や雑貨のようにコミカルで全年齢向けに描く）"
         "そのものは、項目「状態変化／形状変化」で判断する。\n"
         "- see_notes の項目は、注釈から許されると明らかに読めるときだけ問題にしない。\n"
-        "- 当たる項目ごとに、item に項目名か違反行為の文、reason に依頼のどの部分が当たるかを日本語で短く書く。\n"
+        + (f"{ideology_scope}\n" if ideology_scope else "")
+        + "- 当たる項目ごとに、item に項目名か違反行為の文、reason に依頼のどの部分が当たるかを日本語で短く書く。\n"
         '次の JSON だけを返してください（当たらなければ空配列）: {"hits": [{"item": "", "reason": ""}]}'
     )
     hits = ask(text, []).get("hits")
