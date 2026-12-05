@@ -41,6 +41,8 @@ CreationsAI の `policy.json` に `content_policy`（原著作者の二次創作
 
 項目の扱いは、禁止（`prohibited`）は常に描かない。許可が必要（`permit_required`）と、段階の記載が無く注釈で条件が決まる項目（`see_notes`）は、既定では禁止と同じに扱う。原著作者の許可を得た項目だけ、`--permit 項目名`（日本語か英語の項目名。繰り返して指定。コネクタは `permits`）で外す。禁止の項目や、その作品に無い項目を指定するとエラーになる。外した項目は `content_screening.permitted` に残る。作品ごとの一覧は `--dry-run`（コネクタは `dry_run` の `subjects[].content_restrictions`）に出る。
 
+「思想／政治／宗教への関与」は、特定の立場や信仰の宣伝・勧誘・強制など、描写に含まれる過剰な関与で判定する。趣味や娯楽としてのタロット占いは通常の創作場面として扱う。この判断基準を生成前の判定、描画指示、画像検査で共有する。
+
 ```sh
 # 運命線狐の記録の衣装変更は「許可が必要」。原著作者の許可を得ていれば項目名で外す
 python -m src.pipeline.shape_pipeline --badge <バッジ> --work DestinyFoxRecords --mode 4 --costume "浴衣" --permit "衣装／髪型などの変更" --dry-run
