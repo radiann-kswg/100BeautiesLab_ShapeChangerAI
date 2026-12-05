@@ -301,10 +301,13 @@ def _ideology_scope(items: Iterable[dict[str, Any]]) -> str:
 
 
 def prompt_lines(restriction: dict[str, Any] | None, subject: str = "") -> list[str]:
-    """生成のプロンプトに足す行（制限が無ければ空）。注釈で条件が決まる項目も、描かない側に倒す。
+    """生成のプロンプトに足す段落（制限が無ければ空）。注釈で条件が決まる項目も、描かない側に倒す。
 
     ``subject`` は合同で、作品ごとの制限をどのキャラクターに当てるかを示す名前（作品をまたぐ合同で、ある作品の
-    制限がほかの子まで縛ったり、許可した項目が別の作品の禁止で打ち消されたりしないように）。共通の違反行為の行は同じ。
+    制限がほかの子まで縛ったり、許可した項目が別の作品の禁止で打ち消されたりしないように）。
+
+    要素は段落ごと（複数行を含む）。合同では要素単位で重複を除くので、全作品共通の違反行為とその説明は 1 つに
+    まとまり、キャラクターごとの段落（描かない表現・形状変化の境界・説明と条件）は名前付きでそれぞれ残る。
     """
     if not restriction:
         return []
@@ -312,17 +315,21 @@ def prompt_lines(restriction: dict[str, Any] | None, subject: str = "") -> list[
     items = [_label(item) for item in restricted]
     name = f"{subject}（{restriction['group_ja']}）" if subject else "この作品"
     scope = f"{name}について" if subject else "この作品で"
-    lines = [f"- 原著作者のガイドラインで禁止の内容は描かない: {'；'.join(restriction['violations'])}"]
+    common = [f"- 原著作者のガイドラインで禁止の内容は描かない: {'；'.join(restriction['violations'])}"]
+    common += [f"  - 違反行為の説明: {detail}" for detail in restriction.get("violation_details") or []]
+    blocks = ["\n".join(common)]
+    own: list[str] = []
     if items:
         shape = _shape_lines(restriction)
-        lines.append(f"- {scope}描かない表現: {'、'.join(items)}。{shape[0]}")
-        lines += shape[1:]
+        own += [f"- {scope}描かない表現: {'、'.join(items)}。{shape[0]}", *shape[1:]]
+    conditions = [line for line in _conditions(restriction) if not line.startswith("- 違反行為の説明:")]
+    if conditions:
+        own += [f"- {name}の説明と条件:", *(f"  {line}" for line in conditions)]
+    if own:
+        blocks.append("\n".join(own))
     if ideology_scope := _ideology_scope(restricted):
-        lines.append(ideology_scope)
-    if conditions := _conditions(restriction):
-        lines.append(f"- {name}の説明と条件:")
-        lines += [f"  {line}" for line in conditions]
-    return lines
+        blocks.append(ideology_scope)
+    return blocks
 
 
 def inspection_line(restriction: dict[str, Any] | None) -> str:
