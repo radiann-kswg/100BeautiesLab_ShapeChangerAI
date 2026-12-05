@@ -820,7 +820,10 @@ def screen_content(plan: Plan, vision: Vision) -> dict[str, Any] | None:
     return {"requests": requests, "hits": [],
             "permitted": sorted({name for restriction in restrictions for name in restriction["permitted"]}),
             "works": sorted({restriction["work_key"] for restriction in restrictions}),
-            "policy": content_policy.version(), "retries": len(vision_retries()) - mark}
+            "policy": content_policy.version(), "retries": len(vision_retries()) - mark,
+            # 生成前の判定は依頼の文面だけを見る。入力画像そのもの（加筆の起点・赤入れ・参考）は、生成後の画像の
+            # 内容検査（Stage 4・5、--quick の出力前の検査）で確かめる
+            "scope": "依頼の文面（形状・状態・衣装・場面・追加の指定・変更点・入力画像の説明）。画像そのものは生成後の検査で見る"}
 
 
 def execute(
@@ -846,6 +849,9 @@ def execute(
 
     retry_mark = len(vision_retries())
     screening = screen_content(plan, vision)
+    if screening is None:
+        print("[WARN] 上流（CreationsAI）にガイドラインの宣言が無い版のため、内容の判定をしません。"
+              "完成画像は従来どおり出し、記録の content_review に no_policy と残します。")
     run_dir = build_run_dir(args.provider, plan.run_label, plan.output_base)
     first = plan.subjects[0]
     stem = first.slug if not plan.joint else "joint"

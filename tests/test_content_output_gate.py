@@ -202,6 +202,26 @@ def test_run_logs_link_only_roughs_that_passed_the_content_check():
     assert [Path(path).name for path in logs["intermediate"]] == ["rough_01.png"]
 
 
+def test_iterate_inherits_replaces_or_clears_permits_explicitly():
+    # 監査の再現: MCP の改稿で permits: [] を渡しても、前回の --permit が残った
+    with tempfile.TemporaryDirectory() as tmp, _outputs(tmp):
+        run_dir = Path(tmp) / "run-1"
+        run_dir.mkdir()
+        (run_dir / "run_meta.json").write_text(json.dumps({"argv": [
+            "--badge=57", "--mode=4", "--permit=NTS-57:性転換", "--permit", "特殊な恋愛に関わる表現"]}), encoding="utf-8")
+
+        def permits(override):
+            argv = tools.iterate_argv("run-1", ["尾を直す"], {} if override is ... else {"permits": override})
+            overrides = json.loads(next((a.split("=", 1)[1] for a in argv if a.startswith("--overrides=")), "{}"))
+            return shape_pipeline.parse_args(argv).permit, overrides.get("permits")
+
+        assert permits(...) == (["NTS-57:性転換", "特殊な恋愛に関わる表現"], None)        # 省けば前回のまま
+        assert permits(None) == (["NTS-57:性転換", "特殊な恋愛に関わる表現"], None)
+        assert permits([]) == ([], {"before": ["NTS-57:性転換", "特殊な恋愛に関わる表現"], "after": []})
+        assert permits(["NTS-57:性転換"]) == (["NTS-57:性転換"], {
+            "before": ["NTS-57:性転換", "特殊な恋愛に関わる表現"], "after": ["NTS-57:性転換"]})
+
+
 def test_permits_name_their_work_or_character():
     izuna, mai = dataset.find_character(badge="57"), dataset.find_character(badge="78")
     love = "特殊な恋愛に関わる表現"

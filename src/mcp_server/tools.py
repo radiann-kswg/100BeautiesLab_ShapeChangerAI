@@ -162,6 +162,7 @@ def iterate_argv(run_id: str, revisions: list[str], overrides: dict[str, Any],
 
     起点の実行が手元に無ければ（サーバーが止まって ``outputs/`` が消えたあと）、GCS から戻す。
     前回の入力画像・変更点・単発の指定は引き継がない（前回の起点や赤入れは、前回の絵に対するもの）。
+    許可（``overrides["permits"]``）は、None なら前回のまま引き継ぎ、リストなら入れ替え、[] なら外す。
     ``changes`` / ``subject_changes`` は描き方の指定の上書き（:func:`apply_changes`）。上書きは ``--overrides`` で記録する。
     """
     name = Path(run_id).name
@@ -176,6 +177,15 @@ def iterate_argv(run_id: str, revisions: list[str], overrides: dict[str, Any],
     previous = _without(previous, flags=("--quick", "--dry-run", "--tripo-check", "--no-tripo-check"),
                         options=("--images", "--iterate-from", "--revisions", "--retry-of", "--overrides"))
     previous, record = apply_changes(previous, changes or {}, subject_changes)
+    # 許可は、省けば前回のものをそのまま引き継ぎ（対象もそのまま。範囲を広げない）、渡せば入れ替える。[] は明示の解除
+    overrides = dict(overrides)
+    permits = overrides.pop("permits", None)
+    if permits is not None:
+        before = list(shape_pipeline.build_parser().parse_known_args(previous)[0].permit)
+        previous = _without(previous, flags=(), options=("--permit",))
+        overrides["permits"] = permits
+        if sorted(before) != sorted(permits):
+            record["permits"] = {"before": before, "after": list(permits)}
     return previous + build_argv({"iterate_from": name, "revisions": revisions, **overrides,
                                   "overrides": json.dumps(record, ensure_ascii=False) if record else None})
 
