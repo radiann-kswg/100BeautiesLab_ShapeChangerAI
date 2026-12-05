@@ -304,9 +304,11 @@ def build_parser() -> argparse.ArgumentParser:
                               "役割 object（物品化の変形先の参考）に限り、出所 cc0 / public_domain も使える"
                               "（source_url と license が必要）")
     picture.add_argument("--no-refs", action="store_true", help="公式画像を参照に添付しない")
-    picture.add_argument("--permit", action="append", default=[], metavar="項目",
+    picture.add_argument("--permit", action="append", default=[], metavar="[対象:]項目",
                          help="原著作者のガイドラインで「許可が必要」な項目のうち、原著作者の許可を得たもの（項目名。"
-                              "繰り返して指定）。生成前の判定とプロンプトの禁止事項から外す。禁止の項目は外せない")
+                              "繰り返して指定）。生成前の判定とプロンプトの禁止事項から外す。禁止の項目は外せない。"
+                              "許可を得た作品・キャラクターに限るときは「対象:項目」（対象は作品コード NTS か"
+                              "作品コード-バッジ NTS-78）。作品をまたぐ合同で複数の作品が要許可にしている項目は、対象が要る")
 
     run = parser.add_argument_group("実行")
     run.add_argument("--provider", choices=PROVIDERS, default="mixed")
@@ -671,12 +673,12 @@ def build_plan(args: argparse.Namespace, argv: list[str] | None = None, *,
 
         subjects: list[Subject] = []
         policy = content_policy.load()
-        content_policy.check_permits(args.permit, [record["work_key"] for record, _ in targets], policy)
+        content_policy.check_permits(args.permit, [record for record, _ in targets], policy)
         for number, (record, entry) in enumerate(targets, start=1):
             character = dataset.summarize_character(record, _subject_form(record, entry, args.form, joint),
                                                     state=entry.get("state") or "",
                                                     costume=args.costume)
-            character["content_restrictions"] = content_policy.for_work(record["work_key"], args.permit, policy)
+            character["content_restrictions"] = content_policy.for_work(record["work_key"], args.permit, policy, record)
             if args.height_cm and not joint:
                 character.update(height_cm=args.height_cm, height_note="実行時の指定")
             limbs = {key: entry.get(key) or getattr(args, key) for key in ("arms", "legs", "appendages")}
@@ -784,8 +786,17 @@ def screen_content(plan: Plan, vision: Vision) -> dict[str, Any] | None:
     当たる、または判定できなければ PipelineInputError（判定できないものを許可として扱わない）。
     上流に宣言が無い版では何もしない。
     """
-    restrictions = list({subject.character["content_restrictions"]["work_key"]: subject.character["content_restrictions"]
-                         for subject in plan.subjects if subject.character.get("content_restrictions")}.values())
+    # 同じ作品でも、キャラクター宛ての許可で制限が人物ごとに違うことがあるので、制限の中身でまとめる
+    restrictions: list[dict[str, Any]] = []
+    for subject in plan.subjects:
+        restriction = subject.character.get("content_restrictions")
+        if not restriction:
+            continue
+        same = next((r for r in restrictions if {**r, "target": ""} == {**restriction, "target": ""}), None)
+        if same is None:
+            restrictions.append({**restriction, "target": subject.character["name_ja"]})
+        elif subject.character["name_ja"] not in same["target"].split("、"):
+            same["target"] += "、" + subject.character["name_ja"]
     if not restrictions:
         return None
     requests = _request_lines(plan)
@@ -801,7 +812,9 @@ def screen_content(plan: Plan, vision: Vision) -> dict[str, Any] | None:
             + ("。「許可が必要」の項目で原著作者の許可を得ている場合は、--permit（コネクタは permits）に項目名を指定してください。"
                if permit else ""))
     return {"requests": requests, "hits": [],
-            "permitted": sorted({name for restriction in restrictions for name in restriction["permitted"]})}
+            "permitted": sorted({name for restriction in restrictions for name in restriction["permitted"]}),
+            "works": sorted({restriction["work_key"] for restriction in restrictions}),
+            "policy": content_policy.version()}
 
 
 def execute(
