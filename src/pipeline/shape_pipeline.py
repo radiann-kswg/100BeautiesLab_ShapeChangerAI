@@ -977,10 +977,6 @@ def execute(
             # リンクを返すのは、内容検査を通ったラフだけ（禁止事項が残った・検査できなかったラフは出さない）
             notify("stage4", [path for path in stage4["all"]
                               if content_policy.releasable(stage4["content"].get(path))])
-            if not stage4["all"]:
-                raise ContentBlocked(f"{name} のラフすべてに原著作者のガイドラインの禁止事項が残ったため、清書しません: "
-                                     + " / ".join(stage4["content"][path]["reason"]
-                                                  for path in stage4["content_blocked"]))
             best.append((subject, block, stage4["all"], compose))
             stages["stage2"].append({"character": name, "fallback": design["fallback"],
                                      "observations": len(design["observations"]),
@@ -991,6 +987,10 @@ def execute(
                                      "actions": [entry["action"] for entry in stage4["log"]],
                                      "log": (root / "stage4_correct" / "analysis_log.json")
                                      .relative_to(run_dir).as_posix()})
+            if not stage4["all"]:
+                raise ContentBlocked(f"{name} のラフすべてに原著作者のガイドラインの禁止事項が残ったため、清書しません: "
+                                     + " / ".join(stage4["content"][path]["reason"]
+                                                  for path in stage4["content_blocked"]))
 
         # 清書はラフの線と塗りを引き継ぐ。Stage 4 の並びで選んだラフのうち、作風が公式から離れたものは白黒にして形と構図だけを渡す
         guide_dir = run_dir / "stage5_final" / "rough_guides"
@@ -1105,7 +1105,10 @@ def execute(
 
     finals: list[Path] = stage5["all"]
     errors = [note for note in stage5["notes"] if "失敗" in note]
-    content_review = {_relative([path], run_dir)[0]: content_of(path) for path in stage5["synth"]}
+    # 採用しなかったやり直しの判定も記録する（なぜ採らなかったかを後から追えるように）
+    judged_images = [*stage5["synth"], *(run_dir / "stage5_final" / entry["to"] for entry in stage5["retries"]
+                                         if entry.get("to"))]
+    content_review = {_relative([path], run_dir)[0]: content_of(path) for path in dict.fromkeys(judged_images)}
     for export, source in stage5["sources"].items():      # Canva の書き出しは、元の清書の判定を引き継ぐ
         origin = _relative([source], run_dir)[0]
         content_review[_relative([export], run_dir)[0]] = {**content_review[origin], "source": origin}
