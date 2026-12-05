@@ -192,8 +192,12 @@ def generate_finals(
     vision: Vision | None = None,
     allow_mirror: bool = False,
     joint_subject_names: list[str] | None = None,
+    release: Callable[[Path], bool] | None = None,
 ) -> dict[str, Any]:
-    """``{"synth", "canva", "all", "notes", "retries"}`` を返す。``all`` が最終的な完成画像。
+    """``{"synth", "canva", "all", "notes", "retries", "withheld", "sources"}`` を返す。``all`` が最終的な完成画像。
+
+    ``release`` は清書を外へ出してよいか（原著作者のガイドラインの内容判定）を返す関数。出せない清書は
+    Canva へ送らず、``all`` に入れずに ``withheld`` へ回す（#62）。``sources`` は Canva の書き出しから元の清書への対応。
 
     ``review`` を渡すと、合同の取り違えの部分修正、清書の描き直し、左右の部分修正をこの順で各 1 回まで行う。
     フォールバック画像は検査結果だけを記録する。改善を再検査できた候補を採用する。
@@ -312,29 +316,37 @@ def generate_finals(
             notes.append(f"やり直しの対象の指摘があったため清書をやり直しました（{image.name} → {redo.name}）。"
                          f"完成画像にしたのは {entry['kept']}。")
 
+    # 禁止事項が残った・内容を検査できなかった清書は、Canva（外部サービス）にも完成画像にも渡さない
+    withheld = [image for image in synth if release is not None and not release(image)]
+    released = [image for image in synth if image not in withheld]
+    if withheld:
+        notes.append("原著作者のガイドラインの内容判定により出力しない清書: " + "、".join(image.name for image in withheld))
     exported: list[Path] = []
     selected: list[Path] = []
+    sources: dict[Path, Path] = {}
     if skip_canva:
         notes.append("Canva 仕上げは指定により省略しました。")
-        selected = synth
+        selected = list(released)
     elif not canva.access_token():
         notes.append(f"Canva 仕上げは {canva.TOKEN_ENV} が未設定のため省略しました。")
-        selected = synth
+        selected = list(released)
     else:
-        for index, image in enumerate(synth):
+        for index, image in enumerate(released):
             try:
                 image_exports = canva.export_via_canva(image, stage_dir / "canva", title)
                 exported += image_exports
+                sources.update({path: image for path in image_exports})
                 if image_exports:
                     selected.extend(image_exports)
                     continue
             except canva.CanvaLimitError as err:
                 notes.append(f"{err}。残りの清書は元画像を使います。")
-                selected.extend(synth[index:])
+                selected.extend(released[index:])
                 break
             except ProviderError as err:
                 notes.append(f"Canva 仕上げに失敗しました（{image.name}）: {err}")
             selected.append(image)
     for note in notes:
         print(f"[INFO] Stage 5: {note}")
-    return {"synth": synth, "canva": exported, "all": selected, "notes": notes, "retries": retries, "model": model}
+    return {"synth": synth, "canva": exported, "all": selected, "notes": notes, "retries": retries, "model": model,
+            "withheld": withheld, "sources": sources}

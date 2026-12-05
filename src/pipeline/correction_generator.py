@@ -610,8 +610,12 @@ def correct_roughs(
     editor: Generator | None = None,
     allow_mirror: bool = False,
 ) -> dict[str, Any]:
-    """``{"passed", "corrected", "all", "log"}`` を返す。``all`` は、修正した絵は再検査の結果で、問題の少なかった順
-    （:func:`_rank`）。
+    """``{"passed", "corrected", "all", "log", "remaining", "content", "content_blocked"}`` を返す。``all`` は、
+    修正した絵は再検査の結果で、問題の少なかった順（:func:`_rank`）。
+
+    原著作者のガイドラインの禁止事項が最後の検査で残った絵は ``all`` から外して ``content_blocked`` に入れる
+    （清書にも MCP のリンクにも渡さない。#62）。``content`` は ``all`` と ``content_blocked`` の画像ごとの内容判定
+    （:func:`content_policy.verdict`。検査できなかった絵は ``unchecked``）。
 
     ``references`` は Stage 3 でラフに添付した参照。作り直しには同じものを、ラフを起点にした修正には
     Stage 4 へ渡す役割の参照のうち、公式画像 2 枚と物品化の変形先の参考だけを添付する。
@@ -630,6 +634,9 @@ def correct_roughs(
     ranked: list[tuple[tuple[int, int, int], Path]] = []
     remaining: dict[Path, list[str]] = {}
     log: list[dict[str, Any]] = []
+    content: dict[Path, dict[str, Any]] = {}
+    blocked: list[Path] = []
+    restrictions = [character.get("content_restrictions")]
     for index, rough in enumerate(roughs, start=1):
         analysis = inspect_rough(rough, inspection, official, vision, character, layout, markup, spec, target)
         fix, must = _issue_lines(analysis)
@@ -701,6 +708,16 @@ def correct_roughs(
             print(f"[INFO] Stage 4: ラフ {index} の再検査後に採用した画像: {result_path.name}（{result_note}）")
             if side_edit:
                 entry["kept"] = result_path.name
+        judged = content[result_path] = content_policy.verdict([final], restrictions)
+        # 採用した画像（ラフのままなら stage3 側）と、その内容判定。MCP の記録はこれを見てリンクを作る
+        entry.update(result=result_path.relative_to(stage_dir.parent).as_posix(), content=judged)
+        if judged["status"] == "violation":
+            # 禁止事項の残る絵は、形の指摘が少なくても清書の基準にしない
+            blocked.append(result_path)
+            print(f"[WARN] Stage 4: ラフ {index} の採用画像 {result_path.name} にガイドラインの禁止事項が残ったため、"
+                  f"清書に使いません: {judged['reason']}")
+            log.append(entry)
+            continue
         if not final["skipped"]:
             remaining[result_path] = final_issues(final)
         ranked.append((_rank(entry, final), result_path))
@@ -710,4 +727,5 @@ def correct_roughs(
     (stage_dir / "analysis_log.json").write_text(
         json.dumps(log, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     ordered = [path for _, path in sorted(ranked, key=lambda item: item[0])]
-    return {"passed": passed, "corrected": corrected, "all": ordered, "log": log, "remaining": remaining}
+    return {"passed": [path for path in passed if path not in blocked], "corrected": corrected, "all": ordered,
+            "log": log, "remaining": remaining, "content": content, "content_blocked": blocked}
