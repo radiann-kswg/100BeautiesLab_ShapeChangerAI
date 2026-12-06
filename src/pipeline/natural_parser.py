@@ -74,6 +74,29 @@ def _instruction(text: str) -> str:
     )
 
 
+def _selector(record: dict[str, Any]) -> tuple[str, bool]:
+    """引数へ戻すときの指定を ``(値, 名前で指すか)`` で返す。
+
+    ふつうは作品コード付きのバッジ。上流で同じ索引を持つ別 DB のレコード（運命線探偵のカードとその持ち主の
+    FLI-D79 など）はバッジで 1 件に決まらないので、作品を添えた名前で指す。どちらでも本人に届かなければ ValueError。
+    """
+    def same(found: dict[str, Any]) -> bool:
+        return all(found.get(key) == record.get(key) for key in ("work_key", "db_key", "id"))
+
+    for token, by_name in ((dataset.full_badge(record), False), (dataset.display_name(record), True)):
+        try:
+            # 単体は --name、合同は --subjects の id（find_any）で引かれるので、両方で本人に届くことを確かめる
+            found = ([dataset.find_character(name=token, work_key=record["work_key"]),
+                      dataset.find_any(token, record["work_key"])] if by_name
+                     else [dataset.find_character(badge=token)])
+        except dataset.CharacterLookupError:
+            continue
+        if all(same(hit) for hit in found):
+            return token, by_name
+    raise ValueError(f"{dataset.display_name(record)}（{dataset.full_badge(record)}）を 1 件に決める指定を組み立てられませんでした。"
+                     "番号ではなく名前で依頼してください。")
+
+
 def parse_request(text: str, ask: Ask | None = None, work_key: str | None = None) -> dict[str, Any]:
     """``{"argv": [...], "interpretation": {...}}`` を返す。読み取れなければ ValueError。"""
     if ask is None:
@@ -107,14 +130,21 @@ def parse_request(text: str, ask: Ask | None = None, work_key: str | None = None
 
     first, entry = subjects[0]
     if len(subjects) == 1:
-        argv = ["--badge", badge(first), "--work", first["work_key"]]
+        token, by_name = _selector(first)
+        argv = ["--name" if by_name else "--badge", token, "--work", first["work_key"]]
         argv += [f"--object={entry['object']}"] if "object" in entry else ["--mode", str(entry["mode"])]
         argv += ["--form", entry["form"]] if "form" in entry else []
         argv += [f"--part={key}={value}" for key, value in entry.get("parts", {}).items()]
         argv += [f"--{key.replace('_', '-')}={entry[key]}" for key in ("expression", "tail_layout") if key in entry]
     else:
-        items = [{"id": badge(record), **item} for record, item in subjects]
+        selectors = [_selector(record) for record, _ in subjects]
+        items = [{"id": token, **item} for (token, _), (_, item) in zip(selectors, subjects)]
         argv = [f"--subjects={json.dumps(items, ensure_ascii=False)}"]
+        # 名前で指すキャラクターは作品を添えて引く（合同の --subjects は作品を 1 つだけ受け付ける）
+        named = {record["work_key"] for (_, by_name), (record, _) in zip(selectors, subjects) if by_name}
+        if len(named) > 1:
+            raise ValueError("バッジで 1 件に決まらないキャラクターを、別々の作品から合同で指定することはできません。")
+        argv += ["--work", *named] if named else []
     layout = raw.get("layout") if raw.get("layout") in LAYOUTS else "single"
     if any("object" in item for _, item in subjects):
         layout = "single"                        # 物品化は 1 枚絵だけ
