@@ -56,9 +56,53 @@ def test_characters_are_found_by_their_index_badge():
     # 識別子 "W" は DB をまたいで重なる。バッジ "W" は #DB_Primary、"AW" は #DB_Regioministrators
     assert dataset.find_character(badge="SCG-W")["db_key"] == "#DB_Primary"
     assert dataset.find_character(badge="SCG-AW")["db_key"] == "#DB_Regioministrators"
+    by_badge: dict[str, list[dict]] = {}
     for record in dataset.get_characters():
-        found = dataset.find_character(badge=dataset.full_badge(record))
-        assert dataset.character_slug(found) == dataset.character_slug(record), dataset.full_badge(record)
+        by_badge.setdefault(dataset.full_badge(record), []).append(record)
+    for badge, records in by_badge.items():
+        if len(records) == 1:
+            found = dataset.find_character(badge=badge)
+            assert dataset.character_slug(found) == dataset.character_slug(records[0]), badge
+            continue
+        # 上流で同じ索引を持つ別 DB のレコード（運命線探偵のカード #DB_Primary とその持ち主 #DB_PrimaryDealer の
+        # FLI-D79 / D80。2026-12-05 に持ち主の DB が AI_Optout: null で許可された）は、推測で選ばず複数該当で止め、
+        # 作品を添えた名前で本人に届く
+        assert len({r["work_key"] for r in records}) == 1 and len({r["db_key"] for r in records}) == len(records), badge
+        try:
+            dataset.find_character(badge=badge)
+        except dataset.CharacterLookupError as err:
+            assert "複数のキャラクターが該当" in str(err), badge
+        else:
+            raise AssertionError(f"{badge} が 1 件に決まった")
+        for record in records:
+            found = dataset.find_character(name=dataset.display_name(record), work_key=record["work_key"])
+            assert (found["db_key"], found["id"]) == (record["db_key"], record["id"]), badge
+            # 自然文の依頼を引数に変えても本人に届く（単体は --name と --work、合同は --subjects の id と --work）
+            _assert_natural_round_trip(record)
+
+
+def _argv_value(argv: list[str], flag: str) -> str | None:
+    return argv[argv.index(flag) + 1] if flag in argv else None
+
+
+def _assert_natural_round_trip(record: dict) -> None:
+    key = (record["work_key"], record["db_key"], record["id"])
+    name = dataset.display_name(record)
+    single = parse_request(f"{name} を真球に", ask=lambda *_: {"subjects": [{"character": name, "mode": 4}]},
+                           work_key=record["work_key"])["argv"]
+    work = _argv_value(single, "--work")
+    if "--badge" in single:
+        found = dataset.find_character(badge=_argv_value(single, "--badge"), work_key=work)
+    else:
+        found = dataset.find_character(name=_argv_value(single, "--name"), work_key=work)
+    assert (found["work_key"], found["db_key"], found["id"]) == key, single
+    # 合同の相手は別作品のキャラクター（作品コード付きのバッジで指す）
+    joint = parse_request(f"{name} と 57 を真球に", ask=lambda *_: {"subjects": [
+        {"character": name, "mode": 4}, {"character": "NTS-57", "mode": 4}]}, work_key=record["work_key"])["argv"]
+    items = json.loads(next(arg for arg in joint if arg.startswith("--subjects=")).split("=", 1)[1])
+    hits = [dataset.find_any(str(item["id"]), _argv_value(joint, "--work")) for item in items]
+    assert (hits[0]["work_key"], hits[0]["db_key"], hits[0]["id"]) == key, joint
+    assert dataset.character_slug(hits[1]) == "NumberTales-57", joint
 
 
 def test_natural_parser_preserves_the_full_badge_when_building_arguments():
