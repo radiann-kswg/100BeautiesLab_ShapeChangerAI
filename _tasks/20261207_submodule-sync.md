@@ -35,3 +35,9 @@ e04af24f Merge branch 'develop' into addon-ai-tag
 - 影響判定: スキーマ・フィールド名・`manifest-training.jsonl` の前提・API・参照パスへの影響なし。
 - 実施した変更: なし（最適化不要）。
 - テスト: 課金 API キーを空にして `python -m pytest tests -q` → 221 passed。デプロイのワークフローと同じ 1 ファイルずつのスクリプト実行（17 ファイル）も全件成功。VisionReview は固定 SHA (f897a76) をローカル clone からインストール（archive の URL は 403）。
+
+### PR #69 のコンフリクト解決
+
+- GitHub 上で `dirty`（衝突）。原因は `_creations-ai` の gitlink: main 側（#68）が 23dadcd、develop 側が 669e7a7。
+- 両方とも CreationsAI の origin/master に存在し、669e7a7 は 23dadcd の子孫（fast-forward）。新しい 669e7a7 を採用。ネストの creations-db も 3619e3b（origin/addon-ai-tag に存在）で古いビルドへは戻らない。
+- `git merge --no-ff origin/main` で取り込み。ほかのファイルの衝突は無く、マージ後のツリーは develop 先端（テスト済み: pytest 221 passed・スクリプト実行 17 ファイル成功）と同一。
