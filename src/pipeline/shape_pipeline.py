@@ -14,7 +14,7 @@
 ``--object`` は、形状番号の代わりに家具や道具などの物の名前を指定する物品化（寸法を持たない。layout は single だけ）。
 ``--part 部位=物の部分`` で、体の部位を物の部分に当てる（物品化だけ）。合同（``--joint`` / ``--subjects``）では、
 キャラクターごとに形状か物を選べる。
-``--quick`` は Stage 1 のプロンプトで 1 回だけ生成する（検査なし）。加筆の起点があれば、その画像の
+``--quick`` は Stage 1 のプロンプトで 1 回だけ生成し、出力前に内容だけ検査する。加筆の起点があれば、その画像の
 編集 1 回になる。``--images`` は依頼者の入力画像（加筆の起点・赤入れ・構図参考・参考画像）で、役割ごとに
 渡すステージが決まっている（``input_images.py``）。
 
@@ -49,13 +49,15 @@ from ..shape import cues as cue_rules
 from ..shape.modes import APPENDAGE_CHOICES, LIMB_CHOICES, build_shape_spec, from_corefolder
 from ..shape.objects import FACE_CHOICES, PARTS, apply_details, build_object_spec, is_object, parse_parts, shape_label
 from ..shape.vrc_source import MODE_COUNT, ShaderSource, ShapeSourceError, load_shader_source, shapechange_root
+from ..openai.vision import retries as vision_retries
 from ..utils import content_policy, dataset
 from ..utils.paths import build_run_dir, default_output_base, git_commit, project_root, references_dir
 from ..utils.provider import GenerationResult, ProviderError
 from ..utils.run_log import finalize_run_logs, initialize_run_logs
 from . import input_images
 from .correction_generator import (
-    correct_roughs, final_issues, inspect_final, inspect_joint_member, inspect_joint_mixing, retry_issues,
+    _marking_text, correct_roughs, final_issues, inspect_final, inspect_joint_member, inspect_joint_mixing,
+    retry_issues,
 )
 from .design_reference import Confirm, ReferenceCancelled, Vision, observation_block, observe_design
 from beauty_review.measure import joint_tail_counts, measure
@@ -81,6 +83,10 @@ QUICK_EDIT_HEADER = (
 
 class PipelineInputError(ValueError):
     """キャラクター・形状・参照などの指定が実行できない内容だった。"""
+
+
+class ContentBlocked(RuntimeError):
+    """原著作者のガイドラインの禁止事項が残り、先の段へ渡せる画像が無い（清書や外部出力をしない）。"""
 
 
 def _load_env() -> None:
@@ -304,9 +310,11 @@ def build_parser() -> argparse.ArgumentParser:
                               "役割 object（物品化の変形先の参考）に限り、出所 cc0 / public_domain も使える"
                               "（source_url と license が必要）")
     picture.add_argument("--no-refs", action="store_true", help="公式画像を参照に添付しない")
-    picture.add_argument("--permit", action="append", default=[], metavar="項目",
+    picture.add_argument("--permit", action="append", default=[], metavar="[対象:]項目",
                          help="原著作者のガイドラインで「許可が必要」な項目のうち、原著作者の許可を得たもの（項目名。"
-                              "繰り返して指定）。生成前の判定とプロンプトの禁止事項から外す。禁止の項目は外せない")
+                              "繰り返して指定）。生成前の判定とプロンプトの禁止事項から外す。禁止の項目は外せない。"
+                              "許可を得た作品・キャラクターに限るときは「対象:項目」（対象は作品コード NTS か"
+                              "作品コード-バッジ NTS-78）。作品をまたぐ合同で複数の作品が要許可にしている項目は、対象が要る")
 
     run = parser.add_argument_group("実行")
     run.add_argument("--provider", choices=PROVIDERS, default="mixed")
@@ -315,7 +323,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--iterate-from", default="", metavar="実行フォルダー|画像",
                      help="以前の生成結果を起点に改稿する（outputs/ の実行フォルダー名か、その中の画像）")
     run.add_argument("--quick", action="store_true",
-                     help="検査なしで 1 回だけ生成する（Stage 1 のプロンプトをそのまま使う。加筆の起点があれば、その編集 1 回）")
+                     help="1 回だけ生成し、出力前に内容を検査する（加筆の起点があれば、その編集 1 回）")
     run.add_argument("--skip-canva", action="store_true", help="Stage 5 の Canva 仕上げを省く")
     run.add_argument("--tripo-check", action=argparse.BooleanOptionalAction, default=True,
                      help="完成画像を Tripo で 3D にし、収納・非表示の手足が形の外へ出ていないかを記録する"
@@ -671,12 +679,12 @@ def build_plan(args: argparse.Namespace, argv: list[str] | None = None, *,
 
         subjects: list[Subject] = []
         policy = content_policy.load()
-        content_policy.check_permits(args.permit, [record["work_key"] for record, _ in targets], policy)
+        content_policy.check_permits(args.permit, [record for record, _ in targets], policy)
         for number, (record, entry) in enumerate(targets, start=1):
             character = dataset.summarize_character(record, _subject_form(record, entry, args.form, joint),
                                                     state=entry.get("state") or "",
                                                     costume=args.costume)
-            character["content_restrictions"] = content_policy.for_work(record["work_key"], args.permit, policy)
+            character["content_restrictions"] = content_policy.for_work(record["work_key"], args.permit, policy, record)
             if args.height_cm and not joint:
                 character.update(height_cm=args.height_cm, height_note="実行時の指定")
             limbs = {key: entry.get(key) or getattr(args, key) for key in ("arms", "legs", "appendages")}
@@ -784,11 +792,21 @@ def screen_content(plan: Plan, vision: Vision) -> dict[str, Any] | None:
     当たる、または判定できなければ PipelineInputError（判定できないものを許可として扱わない）。
     上流に宣言が無い版では何もしない。
     """
-    restrictions = list({subject.character["content_restrictions"]["work_key"]: subject.character["content_restrictions"]
-                         for subject in plan.subjects if subject.character.get("content_restrictions")}.values())
+    # 同じ作品でも、キャラクター宛ての許可で制限が人物ごとに違うことがあるので、制限の中身でまとめる
+    restrictions: list[dict[str, Any]] = []
+    for subject in plan.subjects:
+        restriction = subject.character.get("content_restrictions")
+        if not restriction:
+            continue
+        same = next((r for r in restrictions if {**r, "target": ""} == {**restriction, "target": ""}), None)
+        if same is None:
+            restrictions.append({**restriction, "target": subject.character["name_ja"]})
+        elif subject.character["name_ja"] not in same["target"].split("、"):
+            same["target"] += "、" + subject.character["name_ja"]
     if not restrictions:
         return None
     requests = _request_lines(plan)
+    mark = len(vision_retries())
     try:
         hits = content_policy.screen(requests, restrictions, vision)
     except (ProviderError, ValueError) as err:
@@ -801,7 +819,12 @@ def screen_content(plan: Plan, vision: Vision) -> dict[str, Any] | None:
             + ("。「許可が必要」の項目で原著作者の許可を得ている場合は、--permit（コネクタは permits）に項目名を指定してください。"
                if permit else ""))
     return {"requests": requests, "hits": [],
-            "permitted": sorted({name for restriction in restrictions for name in restriction["permitted"]})}
+            "permitted": sorted({name for restriction in restrictions for name in restriction["permitted"]}),
+            "works": sorted({restriction["work_key"] for restriction in restrictions}),
+            "policy": content_policy.version(), "retries": len(vision_retries()) - mark,
+            # 生成前の判定は依頼の文面だけを見る。入力画像そのもの（加筆の起点・赤入れ・参考）は、生成後の画像の
+            # 内容検査（Stage 4・5、--quick の出力前の検査）で確かめる
+            "scope": "依頼の文面（形状・状態・衣装・場面・追加の指定・変更点・入力画像の説明）。画像そのものは生成後の検査で見る"}
 
 
 def execute(
@@ -825,7 +848,11 @@ def execute(
     else:
         vision_model = "injected"
 
+    retry_mark = len(vision_retries())
     screening = screen_content(plan, vision)
+    if screening is None:
+        print("[WARN] 上流（CreationsAI）にガイドラインの宣言が無い版のため、内容の判定をしません。"
+              "完成画像は従来どおり出し、記録の content_review に no_policy と残します。")
     run_dir = build_run_dir(args.provider, plan.run_label, plan.output_base)
     first = plan.subjects[0]
     stem = first.slug if not plan.joint else "joint"
@@ -836,7 +863,8 @@ def execute(
         "argv": plan.argv,
         "service": args.provider,
         "model": model,
-        "inspection_model": None if args.quick else vision_model,
+        # --quick でも、ガイドラインの宣言がある版では完成画像の禁止事項だけを検査する
+        "inspection_model": vision_model if not args.quick or screening else None,
         "subjects": [_subject_meta(subject) for subject in plan.subjects],
         "layout": args.layout,
         "composition": args.composition,
@@ -867,6 +895,8 @@ def execute(
                                "status": "failed", "finals": [], "errors": [], "stages": {}}
 
     def finish(status: str, finals: list[Path], errors: list[str], extra: dict[str, Any]) -> dict[str, Any]:
+        # Vision に断られて聞き直した回数と目的（内容判定・画像の検査）。判定の追跡用（#62）
+        extra = {**extra, "vision_retries": vision_retries()[retry_mark:]}
         finalize_run_logs(run_dir, status=status, errors=errors,
                           results=[{"file": name, "status": "ok"} for name in _relative(finals, run_dir)],
                           extra=extra)
@@ -891,7 +921,7 @@ def execute(
     stages: dict[str, Any] = {"stage2": [], "stage3": [], "stage4": []}
     try:
         if args.quick:
-            # 観察と検査を省く。加筆の起点が以前の実行なら、その実行が残した観察を使い回す
+            # 観察と形の検査を省く。加筆の起点が以前の実行なら、その実行が残した観察を使い回す
             blocks = {subject.key: plan.observations.get(subject.key) or "" for subject in plan.subjects}
             if plan.joint:
                 references = _joint_references(plan)
@@ -905,9 +935,28 @@ def execute(
             result = (rougher if plan.iteration else generator)(prompt, references=references, out_dir=run_dir,
                                                                stem=stem, aspect=plan.aspect, count=args.count)
             missing = args.count - len(result.files)
-            return finish("partial" if missing > 0 else "ok", result.files,
-                          [f"{missing} 枚が生成されませんでした。"] if missing > 0 else [],
+            errors = [f"{missing} 枚が生成されませんでした。"] if missing > 0 else []
+            # 形の検査は省くが、外へ出す前に禁止事項だけは検査する（上流に宣言が無い版では Vision を呼ばない）
+            restrictions = [subject.character.get("content_restrictions") for subject in plan.subjects]
+            # 合同では、制限ごとに当てはめる人物を名前と番号で示す（キャラクター宛ての許可を別の子に効かせない）
+            labels = [subject.character["name_ja"]
+                      + (f"（番号 {mark}）" if (mark := _marking_text(subject.character)) else "")
+                      for subject in plan.subjects]
+            content_review = {_relative([path], run_dir)[0]: content_policy.inspect_image(path, restrictions, vision,
+                                                                                         labels)
+                              for path in result.files}
+            finals = [path for path in result.files
+                      if content_policy.releasable(content_review[_relative([path], run_dir)[0]])]
+            withheld = {name: judged for name, judged in content_review.items() if not content_policy.releasable(judged)}
+            if withheld:
+                errors.append(f"{len(withheld)} 枚は原著作者のガイドラインの内容判定により出力しません: "
+                              + " / ".join(f"{name}（{judged['status']}: {judged['reason']}）"
+                                           for name, judged in withheld.items()))
+            summary["content_review"] = content_review
+            summary["withheld"] = {name: judged["reason"] for name, judged in withheld.items()}
+            return finish("failed" if not finals else "partial" if errors else "ok", finals, errors,
                           {"model": result.model, "api_mode": result.api_mode,
+                           "content_review": content_review, "withheld": summary["withheld"],
                            "design_observations": {key: block for key, block in blocks.items() if block}})
 
         # (対象, 観察ブロック, Stage 4 を通った画像, 参照の並びからプロンプトを組む関数)
@@ -942,16 +991,24 @@ def execute(
                 generator=rougher, editor=rougher, vision=vision, allow_mirror=allow_mirror,
             )
             rough_findings.update(stage4["remaining"])
-            notify("stage4", stage4["all"])
+            # リンクを返すのは、内容検査を通ったラフだけ（禁止事項が残った・検査できなかったラフは all に入らない）
+            notify("stage4", [path for path in stage4["all"]
+                              if content_policy.releasable(stage4["content"].get(path))])
             best.append((subject, block, stage4["all"], compose))
             stages["stage2"].append({"character": name, "fallback": design["fallback"],
                                      "observations": len(design["observations"]),
                                      "conflicts": design["conflicts"], "sources": design["sources"]})
             stages["stage3"] += _relative(rough.files, run_dir)
             stages["stage4"].append({"character": name, "files": _relative(stage4["all"], run_dir),
+                                     "content_blocked": _relative(stage4["content_blocked"], run_dir),
                                      "actions": [entry["action"] for entry in stage4["log"]],
                                      "log": (root / "stage4_correct" / "analysis_log.json")
                                      .relative_to(run_dir).as_posix()})
+            if not stage4["all"]:
+                raise ContentBlocked(f"{name} のラフすべてで、原著作者のガイドラインの禁止事項が残ったか内容を"
+                                     "検査できなかったため、清書しません: "
+                                     + " / ".join(stage4["content"][path]["reason"]
+                                                  for path in stage4["content_blocked"]))
 
         # 清書はラフの線と塗りを引き継ぐ。Stage 4 の並びで選んだラフのうち、作風が公式から離れたものは白黒にして形と構図だけを渡す
         guide_dir = run_dir / "stage5_final" / "rough_guides"
@@ -989,6 +1046,14 @@ def execute(
         # 清書で入った破綻は、ラフの検査（Stage 4）では見つけられない。1 体の清書は、ラフと同じ観点で検査して記録する。
         # 形状の指摘（「絵の描かれた板」など）が出た清書は、generate_finals が描き直し、残る左右反転を部分修正する
         inspected: dict[str, dict[str, Any]] = {}
+
+        all_restrictions = [subject.character.get("content_restrictions") for subject in plan.subjects]
+
+        def content_of(image: Path) -> dict[str, Any]:
+            """清書の内容判定（Stage 5 の検査の結果から。検査が無い・できなかった清書は unchecked）。"""
+            found = inspected.get(image.name)
+            analyses = [] if found is None else list(found.values()) if plan.joint else [found]
+            return content_policy.verdict(analyses, all_restrictions)
 
         mixing: dict[str, dict[str, Any]] = {}
         joint_measurements: dict[str, dict[str, Any]] = {}
@@ -1045,17 +1110,36 @@ def execute(
             generator=generator, skip_canva=args.skip_canva, title=title,
             vision=vision, fallback_to_rough=not plan.joint, review=joint_review if plan.joint else review,
             allow_mirror=allow_mirror, joint_subject_names=names if plan.joint else None,
+            release=lambda image: content_policy.releasable(content_of(image)),
         )
     except ReferenceCancelled as err:
         return finish("cancelled", [], [str(err)], {})
+    except ContentBlocked as err:
+        print(f"[ERROR] {err}", file=sys.stderr)
+        return finish("failed", [], [str(err)], {"stages": stages})
     except ProviderError as err:
         print(f"[ERROR] {err}\n  プロンプトと条件は {run_dir} に残しました。", file=sys.stderr)
         return finish("failed", [], [str(err)], {})
 
     finals: list[Path] = stage5["all"]
     errors = [note for note in stage5["notes"] if "失敗" in note]
-    if len(finals) < args.count:
-        errors.append(f"完成画像が {args.count - len(finals)} 枚足りません。")
+    # 採用しなかったやり直しの判定も記録する（なぜ採らなかったかを後から追えるように）
+    judged_images = [*stage5["synth"], *(run_dir / "stage5_final" / entry["to"] for entry in stage5["retries"]
+                                         if entry.get("to"))]
+    content_review = {_relative([path], run_dir)[0]: content_of(path) for path in dict.fromkeys(judged_images)}
+    for export, source in stage5["sources"].items():      # Canva の書き出しは、元の清書の判定を引き継ぐ
+        origin = _relative([source], run_dir)[0]
+        content_review[_relative([export], run_dir)[0]] = {**content_review[origin], "source": origin}
+    withheld = {_relative([path], run_dir)[0]: content_review[_relative([path], run_dir)[0]]
+                for path in stage5["withheld"]}
+    if withheld:
+        errors.append(f"{len(withheld)} 枚は原著作者のガイドラインの内容判定により出力しません: "
+                      + " / ".join(f"{name}（{judged['status']}: {judged['reason']}）" for name, judged in withheld.items()))
+    if len(finals) + len(withheld) < args.count:
+        errors.append(f"完成画像が {args.count - len(finals) - len(withheld)} 枚足りません。")
+    released = [path for path in stage5["synth"] if path not in stage5["withheld"]]
+    summary["content_review"] = content_review
+    summary["withheld"] = {name: judged["reason"] for name, judged in withheld.items()}
     stages["stage5"] = {"synth": _relative(stage5["synth"], run_dir),
                         "canva": _relative(stage5["canva"], run_dir), "notes": stage5["notes"]}
     if plan.joint:      # 1 体ずつの検査（Stage 4）では見つけられない、キャラクターどうしの取り違えを見る
@@ -1074,7 +1158,7 @@ def execute(
             if "error" in joint_measurements[path.name]
         }
         issues = {}
-        for path in stage5["synth"]:
+        for path in released:
             mix = mixing[path.name]
             found = list(mix["mixed"])
             if mix["skipped"]:
@@ -1086,7 +1170,7 @@ def execute(
             if found:
                 issues[path.name] = found
     else:
-        issues = {path.name: final_issues(inspected[path.name]) for path in stage5["synth"]
+        issues = {path.name: final_issues(inspected[path.name]) for path in released
                   if path.name in inspected and final_issues(inspected[path.name])}
         # 尾の本数は検査の指摘にしない（数え上げが当てにならない。#25）。数えた結果は依頼者が画像で確かめる
         counts = {path.name: inspected[path.name]["tail_counts"] for path in stage5["synth"]
@@ -1100,12 +1184,15 @@ def execute(
         stages["stage5"]["retries"] = summary["final_retries"] = stage5["retries"]
     if args.tripo_check:
         stages["stage5"]["structure"] = summary["structure_check"] = _structure_check(
-            plan, stage5["synth"], run_dir / "stage5_final" / "structure", vision,
+            plan, released, run_dir / "stage5_final" / "structure", vision,
             [(subject.character["name_ja"], subject.spec, files[0]) for subject, _, files, _ in best] if plan.joint else [])
-    # 指摘が残った完成画像は、完成画像として返しつつ ok と分ける（一覧だけで気付けるように）
-    return finish("partial" if errors else "ok_with_issues" if issues else "ok", finals, errors,
+    # 指摘が残った完成画像は、完成画像として返しつつ ok と分ける（一覧だけで気付けるように）。
+    # 禁止事項の指摘は issues に残らない（その清書は withheld に回り、完成画像として返さない）
+    return finish("failed" if not finals else "partial" if errors else "ok_with_issues" if issues else "ok",
+                  finals, errors,
                   {"model": stage5["model"] or rough_model, "rough_model": rough_model, "api_mode": api_mode,
-                   "stages": stages, "issues": issues,
+                   "stages": stages, "issues": issues, "content_review": content_review,
+                   "withheld": summary["withheld"],
                    "design_observations": {subject.key: block for subject, block, _, _ in best if block}})
 
 
@@ -1243,7 +1330,11 @@ def preview(argv: list[str], *, ask: Callable[..., dict[str, Any]] | None = None
 def _record_final_issues(report: FinalReview, found: dict[str, Any], name: str = "") -> None:
     reasons = retry_issues(found)
     for issue in reasons:
-        if issue in found["shape_issues"]:
+        # 禁止事項は品質の指摘と別に数える（同じ「その他」に入れると、装飾の指摘が禁止事項に入れ替わった
+        # やり直しが、形の改善で採用された。#62）
+        if content_policy.is_violation(issue):
+            category = "禁止事項"
+        elif issue in found["shape_issues"]:
             category = "手足" if issue.lstrip().startswith(("手足:", "手足：")) else "形状"
         elif issue.lstrip().startswith(("番号", "重複")):
             duplicate = "重複" in issue or re.search(r"「[^」]+」が\s*\d+\s*(?:か所|箇所)", issue)

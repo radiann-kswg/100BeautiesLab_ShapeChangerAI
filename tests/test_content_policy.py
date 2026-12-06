@@ -239,7 +239,7 @@ def test_screening_failure_is_not_treated_as_allowed():
 
 
 def test_screening_pass_is_recorded_with_permits():
-    generator, vision = _Generator(), _vision({"hits": []})
+    generator, vision = _Generator(), _vision({"hits": [], "violations": []})
     with tempfile.TemporaryDirectory() as tmp:
         code, _, err = _run(["--badge", "57", "--mode", "4", "--quick", "--permit=性転換", "--out", tmp],
                             generate=generator, vision=vision)
@@ -247,6 +247,8 @@ def test_screening_pass_is_recorded_with_permits():
         (run_dir,) = Path(tmp).iterdir()
         meta = json.loads((run_dir / "run_meta.json").read_text(encoding="utf-8"))
     assert meta["content_screening"]["permitted"] == ["性転換（TS (Gender Change)）"]
+    assert [judged["status"] for judged in meta["content_review"].values()] == ["clear"]   # --quick でも内容は検査する
+    assert "依頼者が許可を明示した項目" not in vision.seen[1] and "性転換" not in vision.seen[1].split("描かない表現")[1]
     assert meta["subjects"][0]["content_restrictions"]["work_key"] == "#Works_NumberTales"
     assert "依頼者が許可を明示した項目（判定しない）: 性転換" in vision.seen[0]
     assert "性転換" not in generator.calls[0].split("この作品で描かない表現:")[1].splitlines()[0]

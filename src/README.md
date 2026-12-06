@@ -34,12 +34,32 @@ CreationsAI の `policy.json` に `content_policy`（原著作者の二次創作
 
 | 使う場所 | 内容 |
 | --- | --- |
-| 生成前の判定 | 依頼の内容（形状・物・状態・衣装・場面・追加の指定・表情・改稿の変更点・入力画像の説明）が制限に当たるかを、生成の前に LLM へ 1 回判定させる。当たれば生成せずに終了コード 2（コネクタはジョブの失敗）で止め、実行フォルダーも作らない。判定できなかったときも、許可として扱わずに止める |
-| プロンプト | `[表現の約束]` に、全作品共通の違反行為と、その作品で描かない表現の一覧を足す |
-| 検査 | Stage 4・5 の検査で、描かない表現に当たる描写を `禁止事項: 〜` として指摘させ、清書のやり直しの理由にする |
-| 記録 | `run_meta.json` の `subjects[].content_restrictions` と `content_screening` |
+| 生成前の判定 | 依頼の文面（形状・物・状態・衣装・場面・追加の指定・表情・改稿の変更点・入力画像の説明）が制限に当たるかを、生成の前に LLM へ 1 回判定させる。当たれば生成せずに終了コード 2（コネクタはジョブの失敗）で止め、実行フォルダーも作らない。判定できなかったときも、許可として扱わずに止める。入力画像そのもの（加筆の起点・赤入れ・参考）はここでは見ず、生成後の画像の検査で確かめる（範囲は `content_screening.scope`） |
+| プロンプト | `[表現の約束]` に、全作品共通の違反行為と、その作品で描かない表現の一覧、上流の説明と条件の注釈を足す |
+| 検査 | Stage 4・5 の検査で、描かない表現に当たる描写を `禁止事項: 〜` として指摘させる。`--quick` でも、出力の前に各画像の禁止事項だけを 1 回検査する（画像ごとに課金が 1 回分増える） |
+| 出力の判断 | 画像ごとの内容判定（下の表）で、外へ出す画像を決める |
+| 記録 | `run_meta.json` の `subjects[].content_restrictions`、`content_screening`、`content_review`（画像ごとの判定）、`withheld`（出力しなかった画像と理由）、`vision_retries`（Vision に断られて聞き直した目的と理由） |
 
-項目の扱いは、禁止（`prohibited`）は常に描かない。許可が必要（`permit_required`）と、段階の記載が無く注釈で条件が決まる項目（`see_notes`）は、既定では禁止と同じに扱う。原著作者の許可を得た項目だけ、`--permit 項目名`（日本語か英語の項目名。繰り返して指定。コネクタは `permits`）で外す。禁止の項目や、その作品に無い項目を指定するとエラーになる。外した項目は `content_screening.permitted` に残る。作品ごとの一覧は `--dry-run`（コネクタは `dry_run` の `subjects[].content_restrictions`）に出る。
+上流の説明（項目の `detail_ja`・違反行為の説明）と条件の注釈（`notes` の `kind: condition`。注釈から参照される注釈も含む）は、生成前の判定・プロンプト・画像の検査に同じ文面で入れる。形状変化・物品化（箱や球、道具になる姿）は項目「状態変化／形状変化」で判断し、体の一部を伸縮させるなどの「変形」と区別する。その境界も上流の項目の説明をそのまま使う。上流の作品一覧（`by_work`）に無い作品は `other_works`（「その他」の列）に従う。
+
+画像ごとの内容判定（`content_review`）は次の 4 つ。禁止事項の指摘は、形状・配色などの品質の指摘（`issues`）とは別に数える。
+
+| 判定 | 意味 | 外へ出すか |
+| --- | --- | --- |
+| `clear` | ガイドラインの検査を付けた検査が終わり、禁止事項の指摘が無い | 出す |
+| `violation` | 検査が `禁止事項: 〜` を挙げた | 出さない |
+| `unchecked` | 検査が終わっていない（API の失敗・拒否・回答の形の崩れ） | 出さない |
+| `no_policy` | 上流に `content_policy` の宣言が無い版。照らす条件が無いので従来どおり出す（判定済みとは扱わない。実行時に警告を出す） | 出す |
+
+- Stage 4: 最後の検査（直した絵は再検査）で禁止事項が残ったラフと、内容を検査できなかったラフは、清書の基準から外す（`stages.stage4[].content_blocked`）。内容検査を通ったラフがなければ `status: failed` で止める。
+- Stage 5: 清書のやり直しは、禁止事項の区分で数が増えたら採用しない（装飾の指摘が禁止事項に入れ替わり、形が良くなったやり直しを採用しない）。`violation`・`unchecked` の清書は Canva へ送らず、完成画像（`finals`・`results`）から外して `withheld` に回す。Tripo の確認にも渡さない。外した分は `errors` に出て、`status` は `partial`（完成画像が 1 枚も残らなければ `failed`）。採用しなかったやり直しの判定も `content_review` に残す。
+- 合同の `--quick` は、作品・人物ごとの制限と許可を、識別の手がかり付きで検査する。描写の対象を識別できず判定できない場合は `unchecked` になる。
+- Canva の書き出しは、元の清書の判定を引き継ぐ（`content_review` の `source` に元の清書）。
+- コネクタは、完成画像のうち判定が `clear`・`no_policy` の画像だけを `OUTPUT_SINK` へ届け、GCS の実行の記録（`store_run`）にも完成画像として残すのはその画像だけ。Stage 3 のラフは内容の検査前なのでリンクを作らない。Stage 4 は内容の検査を通ったラフだけをリンクにする（`shapechange_get_run_logs` も同じ）。
+
+項目の扱いは、禁止（`prohibited`）は常に描かない。許可が必要（`permit_required`）と、段階の記載が無く注釈で条件が決まる項目（`see_notes`）は、既定では禁止と同じに扱う。原著作者の許可を得た項目だけ、`--permit 項目名`（日本語か英語の項目名。繰り返して指定。コネクタは `permits`）で外す。許可を得た作品・キャラクターに限るときは `--permit 対象:項目名` と書く。対象は作品コード（`NTS`）、作品キー（`#Works_NumberTales`）、`作品コード-バッジ`（`NTS-78`。そのキャラクターだけ）。複数のレコードを指すバッジは、人物ごとの許可には使えない。対象の無い許可は、その項目が要許可の作品が 1 つなら従来どおりその作品の全員に効く。作品をまたぐ合同で 2 つ以上の作品が要許可にしている項目は、どの作品の許可かが分からないので、対象を付けないとエラーになる。禁止の項目、その作品に無い項目、描く作品・キャラクターに無い対象を指定してもエラーになる。外した項目は `content_screening.permitted` に残る。作品ごとの一覧は `--dry-run`（コネクタは `dry_run` の `subjects[].content_restrictions`）に出る。
+
+判定に使ったポリシーの版（配布データの生成日時、上流 DB のコミット、ガイドラインの更新日）は `content_screening.policy` と `content_review[].policy` に、当たった作品と項目は `content_review[].works`・`items` に残る。
 
 「思想／政治／宗教への関与」は、特定の立場や信仰の宣伝・勧誘・強制など、描写に含まれる過剰な関与で判定する。趣味や娯楽としてのタロット占いは通常の創作場面として扱う。この判断基準を生成前の判定、描画指示、画像検査で共有する。
 
@@ -56,9 +76,9 @@ python -m src.pipeline.shape_pipeline --badge <バッジ> --work DestinyFoxRecor
 | 2 | 公式設定画を観察して、見えている特徴を言葉にする。失敗時は続行／中止を確認し、無回答は中止 | OpenAI（`SHAPECHANGE_VISION_MODEL`） |
 | 3 | ラフを生成する（単体 3 枚、合同は 1 体あたり 2 枚） | 画像モデル（`mixed` では 1 体あたり 1 枚を Gemini、残りを GPT Image） |
 | 4 | ラフを検査する。形状の指摘が 3 件以上なら作り直し、それ未満はラフを起点に修正する | OpenAI（`SHAPECHANGE_VISION_MODEL`）+ 画像モデル（`mixed` では作り直しも部分修正も GPT Image） |
-| 5 | 検査を通ったラフを Stage 4 の並びで選び、作風を公式画像と比べて採点する（VisionReview の `beauty_review.style`。候補をまとめて 1 回。点は人物の描き方だけ）。3 点以上のラフは色付きで描き込みも渡し（3 点ちょうどは線と塗りを公式画像に合わせるよう念を押す）、2 点以下のラフは白黒にして形と構図だけを渡す。採点できなければ色付きで渡す。採点は `run_meta.json` の `stages.style_gate` に残す。公式画像の線と塗りで完成画像を清書し、Canva の連携があれば仕上げて書き出す。清書では、顔・耳・前髪・番号・収納した手足の模様をラフと同じ形の面に保たせる（場面に合わせて部位を別の面へ移したり、収納した手足を立体に戻したりさせない）。合同ではさらに、各キャラクターをラフの左右の向きのまま描かせる。合同では、完成画像で識別記号（番号・ラベル・タグなど）が持ち主以外に描かれていないかと、各キャラクターの検査を通ったラフを基準に、ほかのキャラクターの色が混ざっていないか（「配色: 〜」）を見て、指摘を `run_meta.json` の `stages.stage5.mixing`（コネクタの結果では `mixing`）に残す。清書した完成画像はラフと同じ観点で検査し、指摘を `stages.stage5.inspection`（コネクタの結果では `final_inspection`。合同はキャラクターごと）に残す。合同では 1 体ずつ検査し、別の呼び出しで設定を渡さず、画像に見える尾の先端・体数・番号を数える。採用した清書の `tail_counts` に個体の画像内の位置と見える先端数を残す。数えられなかった画像と理由は `tail_count_unverified` に記録する。両方を `run_meta.json` の `stages.stage5` にも残す。形状の指摘（「絵の描かれた板」・腕や脚の扱いなど）、赤入れの未反映・印の残り、尾の配置の指定違い、番号（重複・設定で隠れている番号）が出た清書は描き直し、残る左右反転は部分修正し、人物ごとに形状・手足・番号・配色などの指摘が増えず、対象の総数が減ったときにやり直しを採用する（経過は `stages.stage5.retries`、コネクタの結果では `final_retries`）。合同の識別要素の取り違えは、誤って描かれた側と本来の持ち主を特定できれば、まず清書を起点に指摘部位だけを部分修正する。ほかに描き直しが必要な指摘が残れば、採用中の清書を基準に描き直しを判定する。物品化では番号をその物の正面から見た本人の側に置き、公式の相対的な大きさを維持する。着用物は明示された部位指定を優先し、面に沿う模様として描く。ほかの指摘は記録し、やり直し時の補足に使う。指摘が残った完成画像は、`status: ok_with_issues` で返し、指摘を `issues` と `message` に出す | 画像モデル（`mixed` では Gemini。描き直しと部分修正も同じ）+ Canva（検査は OpenAI） |
+| 5 | 検査を通ったラフを Stage 4 の並びで選び、作風を公式画像と比べて採点する（VisionReview の `beauty_review.style`。候補をまとめて 1 回。点は人物の描き方だけ）。3 点以上のラフは色付きで描き込みも渡し（3 点ちょうどは線と塗りを公式画像に合わせるよう念を押す）、2 点以下のラフは白黒にして形と構図だけを渡す。採点できなければ色付きで渡す。採点は `run_meta.json` の `stages.style_gate` に残す。公式画像の線と塗りで完成画像を清書し、Canva の連携があれば仕上げて書き出す。清書では、顔・耳・前髪・番号・収納した手足の模様をラフと同じ形の面に保たせる（場面に合わせて部位を別の面へ移したり、収納した手足を立体に戻したりさせない）。合同ではさらに、各キャラクターをラフの左右の向きのまま描かせる。合同では、完成画像で識別記号（番号・ラベル・タグなど）が持ち主以外に描かれていないかと、各キャラクターの検査を通ったラフを基準に、ほかのキャラクターの色が混ざっていないか（「配色: 〜」）を見て、指摘を `run_meta.json` の `stages.stage5.mixing`（コネクタの結果では `mixing`）に残す。清書した完成画像はラフと同じ観点で検査し、指摘を `stages.stage5.inspection`（コネクタの結果では `final_inspection`。合同はキャラクターごと）に残す。合同では 1 体ずつ検査し、別の呼び出しで設定を渡さず、画像に見える尾の先端・体数・番号を数える。採用した清書の `tail_counts` に個体の画像内の位置と見える先端数を残す。数えられなかった画像と理由は `tail_count_unverified` に記録する。両方を `run_meta.json` の `stages.stage5` にも残す。形状の指摘（「絵の描かれた板」・腕や脚の扱いなど）、赤入れの未反映・印の残り、尾の配置の指定違い、番号（重複・設定で隠れている番号）、ガイドラインの禁止事項が出た清書は描き直し、残る左右反転は部分修正し、人物ごとに形状・手足・番号・配色・禁止事項などの指摘が増えず、対象の総数が減ったときにやり直しを採用する（経過は `stages.stage5.retries`、コネクタの結果では `final_retries`）。合同の識別要素の取り違えは、誤って描かれた側と本来の持ち主を特定できれば、まず清書を起点に指摘部位だけを部分修正する。ほかに描き直しが必要な指摘が残れば、採用中の清書を基準に描き直しを判定する。物品化では番号をその物の正面から見た本人の側に置き、公式の相対的な大きさを維持する。着用物は明示された部位指定を優先し、面に沿う模様として描く。ほかの指摘は記録し、やり直し時の補足に使う。指摘が残った完成画像は、`status: ok_with_issues` で返し、指摘を `issues` と `message` に出す。禁止事項が残った清書と内容を検査できなかった清書は完成画像にしない（上の「ガイドラインの禁止事項」） | 画像モデル（`mixed` では Gemini。描き直しと部分修正も同じ）+ Canva（検査は OpenAI） |
 
-Stage 4 と Stage 5 の検査では、尾の先端・体数・絵の中の数字を「設定を知らせない別の呼び出し」で位置つきで挙げさせ、設定との照合をコードで行う。尾は、髪の房・リボン・物の房飾りと分けて数えさせる。同じ数字が 2 か所以上にあれば「番号: 〜」として指摘する（場面に溶け込む構図では、場面の物の数字があるので数えない）。数え方には 1〜2 本の誤差がある。検査に失敗したラフは未検査と記録して通す。1 体の完成画像の検査か数えが失敗したとき（Vision が回答を断ったときを含む）は、「未確認: 〜」の指摘を残して `ok_with_issues` で返す。検査か数えが失敗した清書は判定できないものとして扱い、それをきっかけにやり直さず、やり直しの絵がそうなったときは最初の清書を残す（数えられなかった分だけ指摘が少なく見えるため）。
+Stage 4 と Stage 5 の検査では、尾の先端・体数・絵の中の数字を「設定を知らせない別の呼び出し」で位置つきで挙げさせ、設定との照合をコードで行う。尾は、髪の房・リボン・物の房飾りと分けて数えさせる。同じ数字が 2 か所以上にあれば「番号: 〜」として指摘する（場面に溶け込む構図では、場面の物の数字があるので数えない）。数え方には 1〜2 本の誤差がある。内容検査を通った完成画像で、数え上げだけが失敗したときは、造形上の「未確認: 〜」の指摘を残して `ok_with_issues` で返す。検査や数え上げに失敗した清書は、その失敗をきっかけにやり直さない。やり直しの絵で失敗したときは最初の清書を残す（検査できなかった分だけ指摘が少なく見えるため）。
 
 合同の取り違えの部分修正（`method: mixing_edit`）は清書1枚につき1回まで。全員の再検査で指摘の総数が減り、人物別・項目別の指摘が増えないことを確かめたうえで、誤って写った要素だけが消え、持ち主の要素・ほかの部位・構図が保たれた候補を採用する。比較結果は `mixing_edit_check` に残す。後続の描き直しや左右修正でも、持ち主の要素が残り、解消した取り違えが再発しないことを確認する（`mixing_preservation_check`）。
 
@@ -242,7 +262,7 @@ python -m src.pipeline.shape_pipeline --list-characters --work NumberTales
 # プロンプトと参照画像の確認（生成しない・課金なし）
 python -m src.pipeline.shape_pipeline --badge 57 --mode 4 --dry-run
 
-# 5 段階で生成 / 検査なしで 1 回だけ生成
+# 5 段階で生成 / 1 回だけ生成して内容を検査
 python -m src.pipeline.shape_pipeline --badge 57 --mode 4
 python -m src.pipeline.shape_pipeline --badge 57 --mode 4 --quick
 
@@ -256,7 +276,7 @@ python -m src.pipeline.shape_pipeline --natural "85(ハッコ)が箱化してい
 python -m src.pipeline.shape_pipeline --badge 57 --mode 4 \
     --iterate-from 20261118_130500_gemini_mode04_NumberTales-57 --revisions "尾を 7 本そろえる"
 
-# 軽い加筆（起点の画像の編集 1 回だけ。観察・検査を省く）
+# 軽い加筆（起点の画像を 1 回編集し、出力前に内容を検査）
 python -m src.pipeline.shape_pipeline --badge 57 --mode 4 --quick --skip-canva \
     --iterate-from 20261118_130500_gemini_mode04_NumberTales-57 --revisions "表情を笑顔にする"
 ```
@@ -294,7 +314,7 @@ PowerShell で `python` が Microsoft Store のエイリアスに当たって起
 | `--iterate-from` / `--revisions` | 改稿の起点（実行フォルダー名か `outputs/` の中の画像）と、変える点（`;` 区切り） |
 | `--provider` | 画像モデルの提供元。`mixed`（既定）/ `gemini` / `openai`。`mixed` は、ラフ（Stage 3）の 1 体あたり 1 枚と清書とその描き直し・部分修正（Stage 5）を Gemini、残りのラフ・Stage 4 の作り直しと部分修正・加筆の起点の編集（`--quick` の改稿）を GPT Image が描く。GPT Image が失敗したら Gemini で描く。片方のラフが失敗しても、描けた分で続ける。2026-12-02 に同じ指示で描き比べて GPT で見比べたところ、形は GPT Image のほうが正確で、清書はラフの線と塗りを引き継いでいた。ラフを一律に白黒にした版では描き込みが消えたため（2026-12-03）、作風の採点で公式から離れたラフだけを白黒にする（Stage 5）。`run_meta.json` の `model` は清書のモデル、`rough_model` はラフのモデル。Stage 4 の `analysis_log.json` には、修正に使ったモデルを `model` として残す |
 | `--count` / `--rough-count` | 完成画像の枚数（1〜4）/ ラフの枚数（1〜5） |
-| `--quick` | 検査なしで 1 回だけ生成する。加筆の起点があれば、その画像の編集 1 回になる。`--joint` では加筆の起点があるときだけ使える |
+| `--quick` | 1 回だけ生成し、出力前に画像ごとの禁止事項を検査する。加筆の起点があれば、その画像の編集 1 回になる。`--joint` では加筆の起点があるときだけ使える |
 | `--skip-canva` | 通常は有効。HTTP 402・429の利用制限を受けたら残りの清書は元画像で返す。 Canva 仕上げを省く |
 | `--tripo-check` / `--no-tripo-check` | 標準で有効。画像ごとに残高を照会し、利用可能な20クレジットに満たない場合や照会失敗時には省略する。MCP は `tripo_check: false` で無効。 完成画像を Tripo で 3D にし、収納・非表示の手足が形の外へ出ていないかを検査役に確かめさせる。結果は `run_meta.json` の `stages.stage5.structure` と `stage5_final/structure/` のプレビューに残すだけで、やり直しや状態の判定には使わない。5 段階の単体・合同が対象。合同は清書1枚を1回だけ3D化し、各対象の採用ラフを照合に使う。対象ごとの結果は `members` に記録し、融合・遮蔽などで見分けられなければ未確認とする。モデルは H3.1（`v3.1-20260211`）のテクスチャなしで、公表料金は 1 枚 $0.20（検査役の利用料は別）、所要時間は未測定（旧 `v2.5-20250123` は 2026-12-01 に廃止、#39）。3D 化が失敗・タイムアウトしても完成画像は残し、`skipped` として記録する。`TRIPO_API_KEY`（有料のクレジット）が要る。キャラクターの全身は 3D にしない |
 | `--height-cm` | 身長を上書きする（DB に身長が無いキャラクター向け） |
@@ -371,11 +391,11 @@ Claude Desktop などに登録する例（パスは環境に合わせる）:
 | --- | --- |
 | `shapechange_generate_character` / `shapechange_generate_joint` | 単体・合同の生成。ジョブを登録して `job_id` を返す。`images` で入力画像を渡せる。`mode` の代わりに `object`（と `face`・`parts`）を渡すと物品化になる（合同は `subjects` の項目ごと）。`expression`・`tail_layout` も渡せる。`composition`（`scene` で場面に溶け込ませる）は単体と合同、`cues`・`cue_note`（見分ける手がかり）は単体だけ |
 | `shapechange_generate_from_natural` | 自然文の依頼から生成。物品化・部位の割り当て・表情・尾の配置も読み取る。読み取り結果は結果の `interpretation` に入る。入力画像は渡せない |
-| `shapechange_iterate` | 以前の実行と同じ指定で、その完成画像を起点に改稿する。変える点は `revisions`、赤入れの画像（`images` の `markup`）、描き方の指定の上書きで伝える。上書きできるのは `arms`・`legs`・`appendages`・`face`・`parts`・`tail_layout`・`expression`・`cues`・`cue_note`・`extra`・`scene`・`style`・`composition`・`form`・`state`・`costume`（合同は `subjects` に `index` を添えてキャラクターごと）。省くと前回の値を引き継ぎ、渡すと入れ替え、空（`""`・`[]`・`{}`）で消す。キャラクター・形状・物・`layout` は変えられない。上書きは `dry_run` と `run_meta.json` の `overrides` に「前回 → 今回」で出る。`quick` は起点の画像の編集 1 回だけ |
+| `shapechange_iterate` | 以前の実行と同じ指定で、その完成画像を起点に改稿する。変える点は `revisions`、赤入れの画像（`images` の `markup`）、描き方の指定の上書きで伝える。上書きできるのは `arms`・`legs`・`appendages`・`face`・`parts`・`tail_layout`・`expression`・`cues`・`cue_note`・`extra`・`scene`・`style`・`composition`・`form`・`state`・`costume`（合同は `subjects` に `index` を添えてキャラクターごと）。省くと前回の値を引き継ぎ、渡すと入れ替え、空（`""`・`[]`・`{}`）で消す。`permits` も同じで、省くと前回の許可（対象も含めて）をそのまま引き継ぎ、渡すと入れ替え、`[]` で前回の許可をすべて外す。キャラクター・形状・物・`layout` は変えられない。上書きは `dry_run` と `run_meta.json` の `overrides` に「前回 → 今回」で出る。`quick` は起点の画像の編集 1 回だけ |
 | `shapechange_create_upload_slot` | 入力画像 1 枚の受け取り口。署名付き PUT URL（15 分有効）と `object_key` を返す |
 | `shapechange_job_status` | 進捗と完成画像のリンク。`awaiting_confirmation` なら利用者に確認する |
 | `shapechange_answer_reference_warning` | Stage 2 の観察失敗に対する続行／中止の回答（無回答は 30 分で中止） |
-| `shapechange_list_runs` / `shapechange_get_run_logs` | 実行の一覧と、プロンプト・検査ログ・中間画像 |
+| `shapechange_list_runs` / `shapechange_get_run_logs` | 実行の一覧と、プロンプト・検査ログ・中間画像（内容の検査を通ったラフだけ） |
 | `shapechange_list_gcs_logs` / `shapechange_get_gcs_image` | GCS に残っている中間画像の一覧（署名付き URL 付き）と、1 件の取得（base64） |
 | `shapechange_refresh_canva_token` | Canva のアクセストークンの更新（上の「Canva の連携」） |
 | `shapechange_list_modes` / `shapechange_list_characters` | 指定できる形状とキャラクター |
@@ -424,7 +444,7 @@ python -m src.shape.vm_bundle outputs/vm-shape-data
 | `shape/cues.py` | 構図（`showcase` / `scene`）と、見分ける手がかりの語・既定 |
 | `shape/vm_bundle.py` | Cloud Run のイメージへ渡すシェーダー 2 ファイルの書き出し |
 | `utils/dataset.py` | manifest の読み込み、AI 利用ゲート、キャラクター検索、参照画像の選定 |
-| `utils/content_policy.py` | ガイドラインの禁止事項（`policy.json` の `content_policy`）の作品ごとの引き当て・プロンプトと検査の行・生成前の判定 |
+| `utils/content_policy.py` | ガイドラインの禁止事項（`policy.json` の `content_policy`）の作品ごとの引き当て・許可の対象・プロンプトと検査の行・生成前の判定・画像ごとの内容判定 |
 | `gemini/generate.py` / `openai/generate.py` / `openai/vision.py` / `canva/generate.py` | 外部 API の呼び出し |
 | `tools/refresh_canva_token.py` | Canva の連携のトークンの取得・更新と、Secret Manager への登録 |
 | `mcp_server/` | MCP サーバー。`tools.py` が中身、`server.py` が MCP への登録。`jobs.py` / `auth.py` / `output_sink.py` は GeneratorsAI から移したもの。`state_store.py` は、サインインの状態とジョブの記録を GCS にも置いて、インスタンスが入れ替わっても残す |
@@ -439,6 +459,8 @@ python tests/test_pipeline.py        # 5 段階・合同・改稿・自然文・
 python tests/test_input_images.py    # 入力画像の役割と検証、ステージへの振り分け、軽い加筆、受け取り口、GCS からの復元
 python tests/test_providers.py       # 外部 API の呼び出し方（SDK は偽物に差し替え）
 python tests/test_mcp_tools.py       # MCP ツールの中身（MCP SDK は不要）
+python tests/test_content_policy.py  # ガイドラインの禁止事項の引き当て・生成前の判定・許可
+python tests/test_content_output_gate.py  # 禁止事項・未検査の画像を清書・Canva・完成画像・MCP のリンクに渡さない、許可の対象と改稿の引き継ぎ
 python tests/test_canva_token.py     # Canva の連携のトークンの取得・更新（Canva と GCP は偽物に差し替え）
 python tests/test_paths.py           # 実行フォルダーの作成
 ```

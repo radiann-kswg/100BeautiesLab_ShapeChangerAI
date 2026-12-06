@@ -137,7 +137,9 @@ _TAIL_LAYOUT = "尾の配置（例: 背もたれの左右から 3 本ずつ）�
 
 _PERMITS = ("原著作者のガイドラインで「許可が必要」な項目のうち、原著作者の許可を得たもの（項目名。dry_run の "
             "subjects[].content_restrictions.restricted に一覧）。利用者が許可を得たと明言した項目だけを入れ、推測で入れない。"
-            "禁止（prohibited）の項目は外せない")
+            "禁止（prohibited）の項目は外せない。許可を得た作品・キャラクターに限るときは「対象:項目名」"
+            "（対象は作品コード NTS か、作品コード-バッジ NTS-78）。作品をまたぐ合同で複数の作品が要許可にしている項目は、"
+            "対象を付けないとエラー")
 
 
 def _permits_field() -> Any:
@@ -195,7 +197,7 @@ class GenerateCharacterInput(_Common):
     parts: Optional[Parts] = Field(None, description=_PARTS)
     expression: str = Field("", max_length=200, description=_EXPRESSION)
     tail_layout: str = Field("", max_length=200, description=_TAIL_LAYOUT)
-    quick: bool = Field(False, description="検査なしで 1 回だけ生成する")
+    quick: bool = Field(False, description="1 回だけ生成し、出力前にガイドラインの禁止事項を検査する")
 
     @model_validator(mode="after")
     def _one_target(self) -> "GenerateCharacterInput":
@@ -287,8 +289,10 @@ class IterateInput(_Base):
     revisions: list[str] = Field(default_factory=list, description="前回から変える点。赤入れ画像（role: markup）か、"
                                                                    "下の描き方の指定の上書きだけで直す場合は省ける")
     images: list[InputImage] = _images_field()
-    permits: list[str] = Field(default_factory=list, max_length=20, description=_PERMITS + "。前回の指定に足す")
-    quick: bool = Field(False, description="true にすると、起点の画像の編集 1 回だけで仕上げる（観察・検査・Canva を省き、完成画像は 1 枚）")
+    permits: Optional[list[str]] = Field(
+        None, max_length=20,
+        description=_PERMITS + "。省くと前回の許可をそのまま引き継ぐ。渡すと前回の許可と入れ替え、[] なら前回の許可をすべて外す")
+    quick: bool = Field(False, description="true にすると、起点の画像の編集 1 回だけで仕上げる（観察・造形の検査・Canva を省く。出力前にガイドラインの禁止事項を検査する）")
     dry_run: bool = Field(False, description=_DRY_RUN + "。上書きした指定は overrides に「前回 → 今回」で出る")
     count: Optional[int] = Field(None, ge=1, le=4)
     skip_canva: bool = False
