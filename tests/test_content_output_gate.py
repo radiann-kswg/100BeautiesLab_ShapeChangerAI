@@ -116,6 +116,16 @@ def test_rough_with_remaining_prohibited_content_is_not_used_for_the_final():
     assert log[0]["content"]["status"] == "violation" and log[0]["result"].startswith("stage4_correct/")
     assert meta["stages"]["stage4"][0]["content_blocked"] == [log[0]["result"]]
 
+    # 内容を検査できなかったラフ（Vision の失敗・拒否）も、禁止事項が無いとは読み替えず清書に使わない
+    generator, notified = _FakeGenerator(), []
+    result, meta, (log,) = _pipeline(["--badge=57", "--mode=4", "--rough-count=1", "--skip-canva", "--no-tripo-check"],
+                                     _screened(_fake_vision([ProviderError("refused")])), generator,
+                                     on_stage=lambda stage, paths, run_dir: notified.append((stage, len(paths))))
+    assert meta["status"] == "failed" and "検査できなかった" in result["errors"][0]
+    assert len(generator.calls) == 1 and notified == [("stage3", 1), ("stage4", 0)]
+    assert log[0]["content"]["status"] == "unchecked" and log[0]["result"].startswith("stage3_rough/")
+    assert meta["stages"]["stage4"][0]["content_blocked"] == [log[0]["result"]]
+
     # 直した絵で禁止事項が消えれば、それを清書に使う
     inner = _fake_vision([{**_OK, "violations": [_BAD]}])
     result, meta, (log,) = _pipeline(["--badge=57", "--mode=4", "--rough-count=1", "--skip-canva", "--no-tripo-check"],
@@ -141,6 +151,34 @@ def test_quick_inspects_only_prohibited_content_before_output():
             contextlib.redirect_stdout(io.StringIO()):
         result = shape_pipeline.run_pipeline(argv + [f"--out={tmp}"], generate=_FakeGenerator(), vision=vision)
     assert len(result["finals"]) == 2 and {j["status"] for j in result["content_review"].values()} == {"no_policy"}
+
+
+def test_quick_joint_inspection_scopes_each_restriction_to_its_character():
+    izuna, mai = dataset.find_character(badge="57"), dataset.find_character(badge="78")
+    love = "特殊な恋愛に関わる表現"
+    only_57 = [f"NTS-57:{love}"]
+    restrictions = [content_policy.for_work(r["work_key"], only_57, _POLICY, r) for r in (izuna, mai)]
+    texts = []
+
+    def vision(text, images):
+        texts.append(text)
+        return {"violations": []}
+
+    judged = content_policy.inspect_image(Path("x.png"), restrictions, vision, ["57（番号 57）", "78（番号 78）"])
+    assert judged["status"] == "clear"
+    blocks = texts[0].split("[この段落を当てはめるキャラクター: ")[1:]
+    assert len(blocks) == 2                                   # 許可の違う 2 人は、別々の段落で名指しする
+    scoped = {block.split("]", 1)[0]: block for block in blocks}
+    assert love not in scoped["57（番号 57）"] and love in scoped["78（番号 78）"]
+    assert "ほかのキャラクターには当てはめない" in scoped["57（番号 57）"] and "どのキャラクターの描写か" in texts[0]
+    # 制限が同じなら 1 つの段落に 2 人を並べる。1 人の絵は名指ししない（従来どおり）
+    texts.clear()
+    same = [content_policy.for_work(r["work_key"], [], _POLICY, r) for r in (izuna, mai)]
+    content_policy.inspect_image(Path("x.png"), same, vision, ["57（番号 57）", "78（番号 78）"])
+    assert texts[0].count("[この段落を当てはめるキャラクター: 57（番号 57）、78（番号 78）]") == 1
+    texts.clear()
+    content_policy.inspect_image(Path("x.png"), same[:1], vision, ["57（番号 57）"])
+    assert "当てはめるキャラクター" not in texts[0]
 
 
 def test_canva_export_inherits_the_verdict_of_its_source():

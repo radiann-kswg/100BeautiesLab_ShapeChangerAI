@@ -613,8 +613,8 @@ def correct_roughs(
     """``{"passed", "corrected", "all", "log", "remaining", "content", "content_blocked"}`` を返す。``all`` は、
     修正した絵は再検査の結果で、問題の少なかった順（:func:`_rank`）。
 
-    原著作者のガイドラインの禁止事項が最後の検査で残った絵は ``all`` から外して ``content_blocked`` に入れる
-    （清書にも MCP のリンクにも渡さない。#62）。``content`` は ``all`` と ``content_blocked`` の画像ごとの内容判定
+    原著作者のガイドラインの禁止事項が最後の検査で残った絵と、内容を検査できなかった絵（``unchecked``）は
+    ``all`` から外して ``content_blocked`` に入れる（清書にも MCP のリンクにも渡さない。#62）。``content`` は ``all`` と ``content_blocked`` の画像ごとの内容判定
     （:func:`content_policy.verdict`。検査できなかった絵は ``unchecked``）。
 
     ``references`` は Stage 3 でラフに添付した参照。作り直しには同じものを、ラフを起点にした修正には
@@ -711,10 +711,11 @@ def correct_roughs(
         judged = content[result_path] = content_policy.verdict([final], restrictions)
         # 採用した画像（ラフのままなら stage3 側）と、その内容判定。MCP の記録はこれを見てリンクを作る
         entry.update(result=result_path.relative_to(stage_dir.parent).as_posix(), content=judged)
-        if judged["status"] == "violation":
-            # 禁止事項の残る絵は、形の指摘が少なくても清書の基準にしない
+        if not content_policy.releasable(judged):
+            # 禁止事項の残る絵と、内容を検査できなかった絵は、形の指摘が少なくても清書の基準にしない
             blocked.append(result_path)
-            print(f"[WARN] Stage 4: ラフ {index} の採用画像 {result_path.name} にガイドラインの禁止事項が残ったため、"
+            state = "禁止事項が残った" if judged["status"] == "violation" else "内容を検査できなかった"
+            print(f"[WARN] Stage 4: ラフ {index} の採用画像 {result_path.name} は、ガイドラインの{state}ため、"
                   f"清書に使いません: {judged['reason']}")
             log.append(entry)
             continue

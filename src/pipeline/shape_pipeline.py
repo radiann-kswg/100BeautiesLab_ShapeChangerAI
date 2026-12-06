@@ -56,7 +56,8 @@ from ..utils.provider import GenerationResult, ProviderError
 from ..utils.run_log import finalize_run_logs, initialize_run_logs
 from . import input_images
 from .correction_generator import (
-    correct_roughs, final_issues, inspect_final, inspect_joint_member, inspect_joint_mixing, retry_issues,
+    _marking_text, correct_roughs, final_issues, inspect_final, inspect_joint_member, inspect_joint_mixing,
+    retry_issues,
 )
 from .design_reference import Confirm, ReferenceCancelled, Vision, observation_block, observe_design
 from beauty_review.measure import joint_tail_counts, measure
@@ -937,7 +938,12 @@ def execute(
             errors = [f"{missing} 枚が生成されませんでした。"] if missing > 0 else []
             # 形の検査は省くが、外へ出す前に禁止事項だけは検査する（上流に宣言が無い版では Vision を呼ばない）
             restrictions = [subject.character.get("content_restrictions") for subject in plan.subjects]
-            content_review = {_relative([path], run_dir)[0]: content_policy.inspect_image(path, restrictions, vision)
+            # 合同では、制限ごとに当てはめる人物を名前と番号で示す（キャラクター宛ての許可を別の子に効かせない）
+            labels = [subject.character["name_ja"]
+                      + (f"（番号 {mark}）" if (mark := _marking_text(subject.character)) else "")
+                      for subject in plan.subjects]
+            content_review = {_relative([path], run_dir)[0]: content_policy.inspect_image(path, restrictions, vision,
+                                                                                         labels)
                               for path in result.files}
             finals = [path for path in result.files
                       if content_policy.releasable(content_review[_relative([path], run_dir)[0]])]
@@ -985,7 +991,7 @@ def execute(
                 generator=rougher, editor=rougher, vision=vision, allow_mirror=allow_mirror,
             )
             rough_findings.update(stage4["remaining"])
-            # リンクを返すのは、内容検査を通ったラフだけ（禁止事項が残った・検査できなかったラフは出さない）
+            # リンクを返すのは、内容検査を通ったラフだけ（禁止事項が残った・検査できなかったラフは all に入らない）
             notify("stage4", [path for path in stage4["all"]
                               if content_policy.releasable(stage4["content"].get(path))])
             best.append((subject, block, stage4["all"], compose))
@@ -999,7 +1005,8 @@ def execute(
                                      "log": (root / "stage4_correct" / "analysis_log.json")
                                      .relative_to(run_dir).as_posix()})
             if not stage4["all"]:
-                raise ContentBlocked(f"{name} のラフすべてに原著作者のガイドラインの禁止事項が残ったため、清書しません: "
+                raise ContentBlocked(f"{name} のラフすべてで、原著作者のガイドラインの禁止事項が残ったか内容を"
+                                     "検査できなかったため、清書しません: "
                                      + " / ".join(stage4["content"][path]["reason"]
                                                   for path in stage4["content_blocked"]))
 

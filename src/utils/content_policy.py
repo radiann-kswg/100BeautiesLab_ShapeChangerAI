@@ -96,13 +96,27 @@ def releasable(result: dict[str, Any] | None) -> bool:
     return bool(result) and result.get("status") in ("clear", "no_policy")
 
 
-def inspect_image(path: Path, restrictions: list[dict[str, Any] | None], vision: Ask) -> dict[str, Any]:
-    """完成画像だけを、ガイドラインの禁止事項に当たらないかで検査する（形の検査を省く --quick 用）。"""
-    lines = list(dict.fromkeys(line for line in map(inspection_line, restrictions) if line))
-    if not lines:
+def inspect_image(path: Path, restrictions: list[dict[str, Any] | None], vision: Ask,
+                  subjects: list[str] | None = None) -> dict[str, Any]:
+    """完成画像だけを、ガイドラインの禁止事項に当たらないかで検査する（形の検査を省く --quick 用）。
+
+    ``subjects`` は ``restrictions`` と同じ並びの、描いた人物の見分け方（名前と番号など）。合同では、制限の段落ごとに
+    当てはめる人物を書き、ほかの人物には当てはめさせない（キャラクター宛ての許可を、別の子に効かせない。#62）。
+    """
+    groups: dict[str, list[str]] = {}
+    for index, restriction in enumerate(restrictions):
+        if line := inspection_line(restriction):
+            label = subjects[index] if subjects and index < len(subjects) else ""
+            groups.setdefault(line, []).append(label)
+    if not groups:
         return verdict([], restrictions)
+    joint = bool(subjects) and len(subjects) > 1
+    blocks = [(f"[この段落を当てはめるキャラクター: {'、'.join(labels)}]\n"
+               "この段落の制限と許可は、上のキャラクターの描写だけに当てはめる。画像のほかのキャラクターには当てはめない。\n"
+               if joint else "") + line for line, labels in groups.items()]
     prompt = ("この画像を、創作キャラクターの原著作者のガイドラインに照らして検査してください。"
-              "絵の上手さや設定との違いは見ません。\n" + "\n\n".join(lines)
+              "絵の上手さや設定との違いは見ません。\n" + "\n\n".join(blocks)
+              + ("\n禁止事項を挙げるときは、どのキャラクターの描写かを添える。" if joint else "")
               + '\n次の JSON だけを返してください（当たらなければ空配列）: {"violations": ["禁止事項: <内容>"]}')
     try:
         answer = vision(prompt, [("検査対象の画像:", Path(path))])
