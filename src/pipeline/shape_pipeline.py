@@ -14,7 +14,7 @@
 ``--object`` は、形状番号の代わりに家具や道具などの物の名前を指定する物品化（寸法を持たない。layout は single だけ）。
 ``--part 部位=物の部分`` で、体の部位を物の部分に当てる（物品化だけ）。合同（``--joint`` / ``--subjects``）では、
 キャラクターごとに形状か物を選べる。
-``--quick`` は Stage 1 のプロンプトで 1 回だけ生成する（検査なし）。加筆の起点があれば、その画像の
+``--quick`` は Stage 1 のプロンプトで 1 回だけ生成し、出力前に内容だけ検査する。加筆の起点があれば、その画像の
 編集 1 回になる。``--images`` は依頼者の入力画像（加筆の起点・赤入れ・構図参考・参考画像）で、役割ごとに
 渡すステージが決まっている（``input_images.py``）。
 
@@ -323,7 +323,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--iterate-from", default="", metavar="実行フォルダー|画像",
                      help="以前の生成結果を起点に改稿する（outputs/ の実行フォルダー名か、その中の画像）")
     run.add_argument("--quick", action="store_true",
-                     help="検査なしで 1 回だけ生成する（Stage 1 のプロンプトをそのまま使う。加筆の起点があれば、その編集 1 回）")
+                     help="1 回だけ生成し、出力前に内容を検査する（加筆の起点があれば、その編集 1 回）")
     run.add_argument("--skip-canva", action="store_true", help="Stage 5 の Canva 仕上げを省く")
     run.add_argument("--tripo-check", action=argparse.BooleanOptionalAction, default=True,
                      help="完成画像を Tripo で 3D にし、収納・非表示の手足が形の外へ出ていないかを記録する"
@@ -921,7 +921,7 @@ def execute(
     stages: dict[str, Any] = {"stage2": [], "stage3": [], "stage4": []}
     try:
         if args.quick:
-            # 観察と検査を省く。加筆の起点が以前の実行なら、その実行が残した観察を使い回す
+            # 観察と形の検査を省く。加筆の起点が以前の実行なら、その実行が残した観察を使い回す
             blocks = {subject.key: plan.observations.get(subject.key) or "" for subject in plan.subjects}
             if plan.joint:
                 references = _joint_references(plan)

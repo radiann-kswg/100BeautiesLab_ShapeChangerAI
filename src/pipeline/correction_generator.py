@@ -113,12 +113,12 @@ _TAIL_COUNT = re.compile(r"(尾|しっぽ)[^。]*?(本数|しか|足りな|余�
 
 
 def _pop_tail_counts(result: dict[str, Any]) -> list[str]:
-    """検査が自分で書いた尾の本数の指摘を、どの欄からも抜き出す（指示しても書くことがある）。配置の指摘は残す。"""
+    """検査が書いた尾の本数の指摘を、どの欄からも抜き出す。配置とガイドラインの禁止事項は残す。"""
     # ponytail: 「尾」の後に「〜本」がある文を本数の指摘とみなす。数字を漢数字で書かれたら取りこぼす
     moved: list[str] = []
     for key in _ISSUE_KEYS:
         counts = [item for item in result[key]
-                  if _TAIL_COUNT.search(item) and "配置" not in item]
+                  if _TAIL_COUNT.search(item) and "配置" not in item and not content_policy.is_violation(item)]
         result[key] = [item for item in result[key] if item not in counts]
         moved += counts
     return moved
@@ -336,8 +336,10 @@ def inspect_joint_member(image: Path, *, character: dict[str, Any], spec: dict[s
     # 構図の文（場面に溶け込む構図では別の文）を、誰を検査するかの文に置き換える（PR #26 のレビュー）
     prompt = _inspection_prompt(character, spec, "single", 1.0, design, bool(official)).replace(
         _layout_note(spec, "single"),
-        f"この絵には {character['name_ja']} のほかに {'、'.join(others)} も描かれている。検査するのは "
-        f"{character['name_ja']} の 1 体だけ。ほかのキャラクター、場面の物と背景、体数、見切れは問題にしない。"
+        f"この絵には {character['name_ja']} のほかに {'、'.join(others)} も描かれている。"
+        f"造形・設定の違いを検査するのは {character['name_ja']} の 1 体だけ。"
+        "この検査では、ほかのキャラクター、場面の物と背景、体数、見切れは問題にしない。"
+        "ガイドラインの共通の違反行為は背景や小物を含む画像全体を見て、この作品・人物の条件はこの 1 体に適用する。"
         "番号の左右はこの1体の物の正面・顔・向きから求める。隣の個体や画面全体の左右は基準にしない。", 1)
     images = [("検査対象の完成画像", image)] + [(f"公式画像: {ref['role']}", ref["path"]) for ref in official[:2]]
     try:
@@ -381,10 +383,10 @@ def inspect_joint_mixing(image: Path, characters: list[dict[str, Any]], vision: 
 #: 清書をやり直すきっかけにする指摘（形状の指摘はすべて）。2026-11-24 の 63 のソファで、赤入れの指摘が出ても
 #: 清書をやり直さず、消したブーツと大きな番号が完成画像に残った。
 _RETRY_PREFIXES = {
-    "composition_issues": ("赤入れ未反映", "赤入れの印"),
+    "composition_issues": ("赤入れ未反映", "赤入れの印", content_policy.VIOLATION_PREFIX),
     # 尾の本数の指摘は _pop_tail_counts が tail_counts へ移すので、ここに残る「尾」は配置などの指摘だけ
-    "missing": ("尾", "番号", "重複", "配色"),
-    "violations": ("番号", "重複", "配色", "禁止事項", "装飾", *laterality.PREFIXES),
+    "missing": ("尾", "番号", "重複", "配色", content_policy.VIOLATION_PREFIX),
+    "violations": ("番号", "重複", "配色", content_policy.VIOLATION_PREFIX, "装飾", *laterality.PREFIXES),
 }
 
 
@@ -645,7 +647,7 @@ def correct_roughs(
         entry: dict[str, Any] = {"rough_index": index, "file": rough.name, **analysis, "action": "passed"}
         result_path = rough
         if analysis["skipped"]:
-            print(f"[WARN] Stage 4: ラフ {index} を検査できませんでした（未検査のまま通します）: {analysis['error']}")
+            print(f"[WARN] Stage 4: ラフ {index} を検査できませんでした: {analysis['error']}")
         elif issue_count:
             # 作り直しは形状の指摘だけで決める（GeneratorsAI も「形態として存在しない特徴」の件数だけで決める）。
             # 左右反転・番号・蛇足は部分修正で直せる。gpt-6.2-sol は 1 枚に 10 件以上を具体的に挙げ、違反まで数えると

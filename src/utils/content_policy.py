@@ -27,7 +27,7 @@ import re
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from .dataset import _db_json, creations_ai_root, record_badge
+from .dataset import CharacterLookupError, _db_json, creations_ai_root, find_character, record_badge
 
 Ask = Callable[[str, list], dict[str, Any]]
 VIOLATION_PREFIX = "禁止事項"
@@ -75,8 +75,8 @@ def verdict(analyses: list[dict[str, Any]], restrictions: list[dict[str, Any] | 
     禁止事項の指摘が 1 つでもあれば ``violation``、検査が 1 つでも終わっていなければ ``unchecked``。
     """
     found = list(dict.fromkeys(issue for analysis in analyses
-                               for issue in (analysis.get("violations") or []) + (analysis.get("missing") or [])
-                               if is_violation(issue)))
+                               for key in ("violations", "missing", "shape_issues", "composition_issues")
+                               for issue in analysis.get(key) or [] if is_violation(issue)))
     works = sorted({r["work_key"] for r in restrictions if r})
     record = {"works": works, "items": found, "policy": version(policy) if works else None}
     if found:
@@ -112,18 +112,29 @@ def inspect_image(path: Path, restrictions: list[dict[str, Any] | None], vision:
         return verdict([], restrictions)
     joint = bool(subjects) and len(subjects) > 1
     blocks = [(f"[この段落を当てはめるキャラクター: {'、'.join(labels)}]\n"
-               "この段落の制限と許可は、上のキャラクターの描写だけに当てはめる。画像のほかのキャラクターには当てはめない。\n"
+               "作品・人物ごとの制限と許可は、上のキャラクターの描写だけに当てはめる。画像のほかのキャラクターには当てはめない。\n"
                if joint else "") + line for line, labels in groups.items()]
+    scope = ""
+    answer_format = '{"violations": ["禁止事項: <内容>"]}'
+    if joint:
+        scope = ("全作品共通の違反行為は背景や小物を含む画像全体で検査してください。"
+                 "作品・人物ごとの禁止事項を挙げるときは、どのキャラクターの描写かを添えてください。"
+                 "禁止事項に当たりうる描写が誰のものか見分けられず、内容の判定ができない場合は unchecked を true にしてください。\n")
+        answer_format = '{"violations": ["禁止事項: <内容>"], "unchecked": false}'
     prompt = ("この画像を、創作キャラクターの原著作者のガイドラインに照らして検査してください。"
-              "絵の上手さや設定との違いは見ません。\n" + "\n\n".join(blocks)
-              + ("\n禁止事項を挙げるときは、どのキャラクターの描写かを添える。" if joint else "")
-              + '\n次の JSON だけを返してください（当たらなければ空配列）: {"violations": ["禁止事項: <内容>"]}')
+              "絵の上手さや設定との違いは見ません。\n" + scope + "\n\n".join(blocks)
+              + "\n次の JSON だけを返してください（当たらなければ violations は空配列）: " + answer_format)
     try:
         answer = vision(prompt, [("検査対象の画像:", Path(path))])
         found = answer.get("violations") if isinstance(answer, dict) else None
         if not isinstance(found, list):
             raise ValueError("検査結果に violations がありません")
         analysis = {"violations": [str(v) if is_violation(v) else f"{VIOLATION_PREFIX}: {v}" for v in found]}
+        unchecked = answer.get("unchecked", None if joint else False)
+        if not isinstance(unchecked, bool):
+            analysis.update(skipped=True, reason="検査結果の unchecked に真偽値がありません")
+        elif unchecked:
+            analysis.update(skipped=True, reason="キャラクターを見分けられず、内容を判定できませんでした")
     except Exception as err:  # noqa: BLE001 — 検査できなかったものは「当たらない」にしない
         analysis = {"skipped": True, "reason": f"内容の検査に失敗 ({type(err).__name__}: {err})"}
     return verdict([analysis], restrictions)
@@ -188,6 +199,7 @@ def check_permits(permits: list[str] | None, targets: list[Any], policy: dict[st
 
     - どの対象でも外せない名前（禁止だけの項目、どこにも無い項目）と、描く対象に無い対象は ValueError にする
       （黙って無視すると、許可したつもりの項目が制限のまま残り、逆に禁止の項目を許可したつもりになる）。
+    - 人物宛ての許可では、バッジが利用可能な複数レコードを指す場合は ValueError にする。
     - 対象の無い旧形式は、その項目が要許可の作品が 1 つなら従来どおりその作品（の全員）に効く。作品をまたぐ合同で
       2 つ以上の作品が要許可にしている項目は、どの作品の許可かが分からないので ValueError にする（推測で広げない）。
     """
@@ -201,6 +213,12 @@ def check_permits(permits: list[str] | None, targets: list[Any], policy: dict[st
         if target and not chosen:
             raise ValueError(f"--permit の対象「{target}」は、描く作品・キャラクターにありません"
                              "（作品キー・作品コード・`作品コード-バッジ` で指定してください）。")
+        if target and not any(_matches(target, key) for key in chosen):
+            try:
+                find_character(badge=target)
+            except CharacterLookupError as err:
+                raise ValueError(f"--permit の対象「{target}」はキャラクターを 1 件に特定できません。"
+                                 "作品全体への許可がある場合は作品コードで指定してください。") from err
         kinds: dict[str, set[str]] = {}
         for key in chosen:
             for kind in _RESTRICTED:

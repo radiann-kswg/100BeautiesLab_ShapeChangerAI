@@ -22,7 +22,7 @@ if str(_ROOT) not in sys.path:
 
 from test_content_policy import _POLICY, _item  # noqa: E402
 from test_mcp_tools import _outputs, _wait  # noqa: E402
-from test_pipeline import _OK, _FakeGenerator, _fake_vision  # noqa: E402
+from test_pipeline import _OK, _PNG, _FakeGenerator, _fake_vision  # noqa: E402
 
 from src.mcp_server import tools  # noqa: E402
 from src.pipeline import final_generator, shape_pipeline  # noqa: E402
@@ -89,7 +89,7 @@ def test_unchecked_final_is_withheld_not_released():
 def test_redo_that_swaps_decoration_for_prohibited_content_is_not_adopted():
     # 監査の再現: 装飾の指摘が禁止事項に入れ替わり、形状が改善したやり直しが採用された（どちらも「その他」に数えていた）
     first = {**_OK, "shape_issues": ["輪郭が平たい"], "violations": ["装飾: リボンが多い"]}
-    redo = {**_OK, "violations": [_BAD]}
+    redo = {**_OK, "composition_issues": [_BAD]}
     inner = _fake_vision([_OK])
     inner.final = [first, redo]
     result, meta, _ = _pipeline(["--badge=57", "--mode=4", "--rough-count=1", "--skip-canva", "--no-tripo-check"],
@@ -116,21 +116,54 @@ def test_rough_with_remaining_prohibited_content_is_not_used_for_the_final():
     assert log[0]["content"]["status"] == "violation" and log[0]["result"].startswith("stage4_correct/")
     assert meta["stages"]["stage4"][0]["content_blocked"] == [log[0]["result"]]
 
-    # 内容を検査できなかったラフ（Vision の失敗・拒否）も、禁止事項が無いとは読み替えず清書に使わない
-    generator, notified = _FakeGenerator(), []
-    result, meta, (log,) = _pipeline(["--badge=57", "--mode=4", "--rough-count=1", "--skip-canva", "--no-tripo-check"],
-                                     _screened(_fake_vision([ProviderError("refused")])), generator,
-                                     on_stage=lambda stage, paths, run_dir: notified.append((stage, len(paths))))
-    assert meta["status"] == "failed" and "検査できなかった" in result["errors"][0]
-    assert len(generator.calls) == 1 and notified == [("stage3", 1), ("stage4", 0)]
-    assert log[0]["content"]["status"] == "unchecked" and log[0]["result"].startswith("stage3_rough/")
-    assert meta["stages"]["stage4"][0]["content_blocked"] == [log[0]["result"]]
-
     # 直した絵で禁止事項が消えれば、それを清書に使う
     inner = _fake_vision([{**_OK, "violations": [_BAD]}])
     result, meta, (log,) = _pipeline(["--badge=57", "--mode=4", "--rough-count=1", "--skip-canva", "--no-tripo-check"],
                                      _screened(inner))
     assert meta["status"] == "ok" and log[0]["content"]["status"] == "clear"
+
+
+def test_stage4_blocks_unchecked_roughs_before_final_generation():
+    argv = ["--badge=57", "--mode=4", "--skip-canva", "--no-tripo-check"]
+    for initial, recheck, calls in ((ProviderError("vision down"), _OK, 1),
+                                     ({**_OK, "shape_issues": ["輪郭が平たい"]}, ProviderError("vision down"), 2)):
+        inner = _fake_vision([initial])
+        inner.recheck = recheck
+        generator, notified = _FakeGenerator(), []
+        result, meta, (log,) = _pipeline(
+            argv + ["--rough-count=1"], _screened(inner), generator,
+            on_stage=lambda stage, paths, run_dir: notified.append((stage, len(paths))),
+        )
+        assert result["finals"] == [] and meta["status"] == "failed"
+        assert "清書しません" in result["errors"][0] and "vision down" in result["errors"][0]
+        assert len(generator.calls) == calls
+        assert notified == [("stage3", 1), ("stage4", 0)]
+        assert log[0]["content"]["status"] == "unchecked"
+        assert meta["stages"]["stage4"][0]["content_blocked"] == [log[0]["result"]]
+
+    # ほかに検査を通ったラフがあれば、その画像だけで清書できる。
+    generator = _FakeGenerator()
+    result, meta, (log,) = _pipeline(
+        argv + ["--rough-count=2"],
+        _screened(_fake_vision([ProviderError("vision down"), _OK])), generator,
+    )
+    assert len(result["finals"]) == 1 and meta["status"] == "ok"
+    assert meta["stages"]["stage4"][0]["files"] == [log[1]["result"]]
+    roughs = [ref for ref in generator.calls[-1]["references"] if ref["role"].startswith("検査を通ったラフ")]
+    assert len(roughs) == 1 and Path(roughs[0]["source"]).name == Path(log[1]["result"]).name
+
+
+def test_tail_count_filter_retains_a_prohibited_content_finding():
+    finding = "禁止事項: 尾の本数に関わる指摘（テスト用）"
+    inner = _fake_vision([{**_OK, "violations": [finding]}])
+    inner.recheck = {**_OK, "violations": [finding]}
+    generator = _FakeGenerator()
+    result, _, (log,) = _pipeline(
+        ["--badge=57", "--mode=4", "--rough-count=1", "--skip-canva", "--no-tripo-check"],
+        _screened(inner), generator,
+    )
+    assert result["finals"] == [] and len(generator.calls) == 2
+    assert log[0]["content"]["status"] == "violation" and log[0]["content"]["items"] == [finding]
 
 
 def test_quick_inspects_only_prohibited_content_before_output():
@@ -162,7 +195,7 @@ def test_quick_joint_inspection_scopes_each_restriction_to_its_character():
 
     def vision(text, images):
         texts.append(text)
-        return {"violations": []}
+        return {"violations": [], "unchecked": False}
 
     judged = content_policy.inspect_image(Path("x.png"), restrictions, vision, ["57（番号 57）", "78（番号 78）"])
     assert judged["status"] == "clear"
@@ -179,6 +212,30 @@ def test_quick_joint_inspection_scopes_each_restriction_to_its_character():
     texts.clear()
     content_policy.inspect_image(Path("x.png"), same[:1], vision, ["57（番号 57）"])
     assert "当てはめるキャラクター" not in texts[0]
+
+
+def test_joint_quick_inspection_preserves_each_character_permit():
+    label = "特殊な恋愛に関わる表現"
+    for answer, status in (({"violations": [], "unchecked": False}, "clear"),
+                           ({"violations": [], "unchecked": True}, "unchecked"),
+                           ({"violations": []}, "unchecked")):
+        vision = _screened(_fake_vision([]), quick=answer)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(content_policy, "load", lambda: _POLICY), \
+                contextlib.redirect_stdout(io.StringIO()):
+            base = Path(tmp) / "base.png"
+            base.write_bytes(_PNG)
+            result = shape_pipeline.run_pipeline(
+                ["--joint=NTS-57:4,NTS-78:4", "--quick", "--skip-canva", f"--iterate-from={base}",
+                 f"--out={tmp}", f"--permit=NTS-57:{label}"],
+                generate=_FakeGenerator(), vision=vision,
+            )
+        (prompt,) = [text for text in vision.texts if "原著作者のガイドラインに照らして検査" in text]
+        scope, first, second = prompt.split("[この段落を当てはめるキャラクター: ")
+        assert "背景や小物を含む画像全体" in scope
+        assert "番号 57" in first.split("]", 1)[0] and label not in first
+        assert "番号 78" in second.split("]", 1)[0] and label in second
+        assert {verdict["status"] for verdict in result["content_review"].values()} == {status}
+        assert bool(result["finals"]) == (status == "clear")
 
 
 def test_canva_export_inherits_the_verdict_of_its_source():
@@ -292,6 +349,22 @@ def test_permits_name_their_work_or_character():
     content_policy.check_permits([f"NTS:{love}"], works, policy)
     scg = content_policy.for_work(works[1], [f"NTS:{love}"], policy)
     assert love in [item["label_ja"] for item in scg["restricted"]]      # 他作品の要許可は残る
+
+
+def test_character_permit_requires_a_unique_badge():
+    records = [record for record in dataset.load_manifest()
+               if record.get("work_key") == "#Works_FLInvestigator78" and dataset.is_character(record)
+               and dataset.record_badge(record).upper() == "D79" and dataset.generation_gate(record)["allowed"]]
+    assert len(records) == 2
+    label = "特殊な恋愛に関わる表現"
+    for targets in ([records[0]], records):
+        try:
+            content_policy.check_permits([f"FLI-D79:{label}"], targets, _REAL_POLICY)
+        except ValueError as err:
+            assert "FLI-D79" in str(err) and "1 件に特定できません" in str(err), err
+        else:
+            raise AssertionError("複数の人物を指すバッジの個別許可を通した")
+    content_policy.check_permits([f"FLI:{label}"], records, _REAL_POLICY)
 
 
 def test_current_policy_shares_details_conditions_and_shape_boundary():

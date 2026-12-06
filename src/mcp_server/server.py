@@ -197,7 +197,7 @@ class GenerateCharacterInput(_Common):
     parts: Optional[Parts] = Field(None, description=_PARTS)
     expression: str = Field("", max_length=200, description=_EXPRESSION)
     tail_layout: str = Field("", max_length=200, description=_TAIL_LAYOUT)
-    quick: bool = Field(False, description="検査なしで 1 回だけ生成する")
+    quick: bool = Field(False, description="1 回だけ生成し、出力前にガイドラインの禁止事項を検査する")
 
     @model_validator(mode="after")
     def _one_target(self) -> "GenerateCharacterInput":
@@ -292,7 +292,7 @@ class IterateInput(_Base):
     permits: Optional[list[str]] = Field(
         None, max_length=20,
         description=_PERMITS + "。省くと前回の許可をそのまま引き継ぐ。渡すと前回の許可と入れ替え、[] なら前回の許可をすべて外す")
-    quick: bool = Field(False, description="true にすると、起点の画像の編集 1 回だけで仕上げる（観察・検査・Canva を省き、完成画像は 1 枚）")
+    quick: bool = Field(False, description="true にすると、起点の画像の編集 1 回だけで仕上げる（観察・造形の検査・Canva を省く。出力前にガイドラインの禁止事項を検査する）")
     dry_run: bool = Field(False, description=_DRY_RUN + "。上書きした指定は overrides に「前回 → 今回」で出る")
     count: Optional[int] = Field(None, ge=1, le=4)
     skip_canva: bool = False
