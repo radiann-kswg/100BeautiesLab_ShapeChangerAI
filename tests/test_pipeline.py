@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -24,6 +25,10 @@ from src.utils import dataset  # noqa: E402
 from src.shape.vrc_source import shapechange_root  # noqa: E402
 from src.utils.provider import GenerationResult, ProviderError  # noqa: E402
 from src.utils import content_policy  # noqa: E402
+
+# テストから本物の Tripo を呼ばない。run_pipeline を直接呼ぶテストでも、.env の鍵を load_dotenv が読み込まないよう
+# 先に空にしておく（load_dotenv は既にある環境変数を上書きしない。2026-12-07 にローカルの実行で実 API へ届いた）
+os.environ["TRIPO_API_KEY"] = ""
 
 # ガイドラインの禁止事項（生成前の判定など）は tests/test_content_policy.py で確かめる。ここでは上流に宣言が無い版として流す
 content_policy.load = lambda: None
@@ -619,7 +624,8 @@ def test_final_with_a_shape_issue_is_redrawn_once_and_the_better_one_is_kept():
     assert meta["results"] == [{"file": "stage5_final/mode04_NumberTales-57_01_retry_01.png", "status": "ok"}]
     assert meta["stages"]["stage5"]["retries"] == [{
         "from": "mode04_NumberTales-57_01.png", "method": "redraw", "reason": bad["shape_issues"],
-        "kept": "mode04_NumberTales-57_01_retry_01.png", "to": "mode04_NumberTales-57_01_retry_01.png"}]
+        "kept": "mode04_NumberTales-57_01_retry_01.png", "to": "mode04_NumberTales-57_01_retry_01.png",
+        "counts": {}}]
     assert sorted(meta["stages"]["stage5"]["inspection"]) == ["mode04_NumberTales-57_01.png",
                                                               "mode04_NumberTales-57_01_retry_01.png"]
     retry_call = generator.calls[-1]
@@ -1122,15 +1128,14 @@ def test_canva_finishing_runs_only_with_this_repos_own_token():
         return [save_image_bytes(_PNG, Path(out_dir) / f"{image.stem}_canva_01.png")]
 
     original = final_generator.canva.export_via_canva
-    saved = {key: os.environ.pop(key, None) for key in ("SHAPECHANGE_CANVA_ACCESS_TOKEN", "CANVA_ACCESS_TOKEN")}
+    saved = {key: os.environ.pop(key, None) for key in ("CANVA_ACCESS_TOKEN",)}
     final_generator.canva.export_via_canva = fake_export
     try:
-        os.environ["CANVA_ACCESS_TOKEN"] = "generators-ai-token"      # GeneratorsAI の連携は使わない
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp:                     # トークンが無ければ Canva を省く
             _run(["--badge", "57", "--mode", "4", "--out", tmp, "--rough-count", "1"],
                  generate=_FakeGenerator(), vision=_fake_vision([_OK]))
         assert not exported
-        os.environ["SHAPECHANGE_CANVA_ACCESS_TOKEN"] = "own-token"
+        os.environ["CANVA_ACCESS_TOKEN"] = "shared-token"              # GeneratorsAI と同じ連携
         with tempfile.TemporaryDirectory() as tmp:
             _run(["--badge", "57", "--mode", "4", "--out", tmp, "--rough-count", "1"],
                  generate=_FakeGenerator(), vision=_fake_vision([_OK]))

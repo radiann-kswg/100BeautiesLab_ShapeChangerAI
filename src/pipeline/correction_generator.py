@@ -558,6 +558,8 @@ def _fix_prompt(character: dict[str, Any], spec: dict[str, Any], layout: str, am
         *keep,
         *_identity_lines(character),
         *[line for line in state_lines(character) if line.startswith("-")],
+        # 通常の作画と同じ、原著作者のガイドラインの段落（描かない表現・説明と条件）。直した絵も再検査する（#62）
+        *content_policy.prompt_lines(character.get("content_restrictions")),
         "",
         "[参照画像の扱い]",
         *[f"- 参照{i}: {ref['role']}" for i, ref in enumerate(refs, start=1)],

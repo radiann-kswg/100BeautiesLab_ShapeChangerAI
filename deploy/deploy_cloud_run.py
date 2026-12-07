@@ -47,14 +47,13 @@ ENV_VARS = {
     "SHAPECHANGE_VISION_MODEL": "gpt-6.2-sol",
     "OPENAI_IMAGE_QUALITY": "standard",
 }
-# Secret Manager から渡す値。Canva は GeneratorsAI の連携を流用しないので入れない。
+# Secret Manager から渡す値。Canva は下の CANVA_SECRETS で別に扱う。
 # MCP_AUTH_PASSPHRASE はコネクタの接続時に確認画面で入力する合言葉（GeneratorsAI と同じシークレット）
 SECRETS = ["MCP_AUTH_PASSPHRASE", "GEMINI_API_KEY", "OPENAI_API_KEY", "DRIVE_FOLDER_ID", "DRIVE_CLIENT_ID", "DRIVE_CLIENT_SECRET",
            "DRIVE_REFRESH_TOKEN"]
-# ShapeChangerAI 用の Canva 連携（任意）。4 件とも Secret Manager にあるときだけ渡す
-# （登録は python -m src.tools.refresh_canva_token --push-secrets）
-CANVA_SECRETS = ["SHAPECHANGE_CANVA_ACCESS_TOKEN", "SHAPECHANGE_CANVA_REFRESH_TOKEN",
-                 "SHAPECHANGE_CANVA_CLIENT_ID", "SHAPECHANGE_CANVA_CLIENT_SECRET"]
+# Canva の連携（任意。GeneratorsAI と共有し、更新は GeneratorsAI のワークフローだけ）。4 件とも Secret Manager にあるときだけ渡す
+CANVA_SECRETS = ["CANVA_ACCESS_TOKEN", "CANVA_REFRESH_TOKEN",
+                 "CANVA_CLIENT_ID", "CANVA_CLIENT_SECRET"]
 # Tripo の構造確認（任意。tripo_check）。GitHub のリポジトリシークレットは Cloud Run に届かないので、Secret Manager に置く
 TRIPO_SECRETS = ["TRIPO_API_KEY"]
 
@@ -151,7 +150,7 @@ def optional_secrets(names: list[str], flag: str, label: str, without: str) -> l
 
 
 def canva_secrets() -> list[str]:
-    return optional_secrets(CANVA_SECRETS, "DEPLOY_CANVA_SECRETS", "Canva の連携（SHAPECHANGE_CANVA_*）",
+    return optional_secrets(CANVA_SECRETS, "DEPLOY_CANVA_SECRETS", "Canva の連携（CANVA_*）",
                             "Canva 仕上げは省かれます。")
 
 

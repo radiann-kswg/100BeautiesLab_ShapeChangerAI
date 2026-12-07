@@ -227,6 +227,10 @@ def test_screening_hit_stops_before_generation():
     assert code == 2 and "ガイドラインに当たるため" in err and "--permit" in err, err
     assert generator.calls == []
     assert "追加の指定: 女の子にする" in vision.seen[0] and "注釈 ※5" in vision.seen[0]
+    # 止めた実行でも、作品・ポリシーの版・聞き直しの回数・当たった項目を記録する（依頼の文面は残さない。#62）
+    record = json.loads(err.split("[INFO] 生成前の内容判定: ", 1)[1].splitlines()[0])
+    assert record["status"] == "violation" and record["items"] == ["性転換"] and record["works"] == ["#Works_NumberTales"]
+    assert record["retries"] == 0 and "女の子にする" not in json.dumps(record, ensure_ascii=False)
 
 
 def test_screening_failure_is_not_treated_as_allowed():
@@ -236,6 +240,7 @@ def test_screening_failure_is_not_treated_as_allowed():
                             generate=generator, vision=_vision(ProviderError("down")))
     assert code == 2 and "判定できなかった" in err, err
     assert generator.calls == []
+    assert '"status": "unchecked"' in err and '"works": ["#Works_NumberTales"]' in err
 
 
 def test_screening_pass_is_recorded_with_permits():
@@ -247,6 +252,7 @@ def test_screening_pass_is_recorded_with_permits():
         (run_dir,) = Path(tmp).iterdir()
         meta = json.loads((run_dir / "run_meta.json").read_text(encoding="utf-8"))
     assert meta["content_screening"]["permitted"] == ["性転換（TS (Gender Change)）"]
+    assert "--permit=NTS:性転換" in meta["argv"] and "--permit=性転換" not in meta["argv"]   # 改稿で範囲が動かない（#62）
     assert [judged["status"] for judged in meta["content_review"].values()] == ["clear"]   # --quick でも内容は検査する
     assert "依頼者が許可を明示した項目" not in vision.seen[1] and "性転換" not in vision.seen[1].split("描かない表現")[1]
     assert meta["subjects"][0]["content_restrictions"]["work_key"] == "#Works_NumberTales"

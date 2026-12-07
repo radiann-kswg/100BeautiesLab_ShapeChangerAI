@@ -226,6 +226,8 @@ class JobManager:
         except Exception as e:  # noqa: BLE001 - 失敗内容をジョブに保存して継続
             with self._lock:
                 job.error = f"{type(e).__name__}: {e}\n{traceback.format_exc(limit=4)}"
+                if screening := getattr(e, "screening", None):   # 生成前の内容判定で止めた記録（#62）
+                    job.result = {"content_screening": screening}
                 job.status = _STATUS_FAILED
                 job.finished_at = _now()
         self._persist(job)
