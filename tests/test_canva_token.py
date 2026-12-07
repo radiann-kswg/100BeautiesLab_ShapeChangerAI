@@ -83,7 +83,7 @@ def test_reload_never_calls_canva_and_rereads_secret_manager_on_cloud_run():
         result = canva_token.reload_token()
     assert not calls and result["status"] == "ok" and "latest-access" not in json.dumps(result)
     assert "Refresh Canva token" in result["message"]
-    secret.assert_called_once_with("CANVA_ACCESS_TOKEN", fresh=True)
+    secret.assert_called_once_with("CANVA_ACCESS_TOKEN", fresh=True, strict=True)
     with _env(), patch.object(canva_token.token_store, "on_cloud_run", return_value=True), \
             patch.object(canva_token.token_store, "secret", return_value=""):
         assert "読めませんでした" in _fails(canva_token.reload_token)
