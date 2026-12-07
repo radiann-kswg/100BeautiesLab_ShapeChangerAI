@@ -5,12 +5,13 @@ Canva Connect API に画像生成の機能は無い。生成済みの画像を�
 https://www.canva.dev/docs/connect/
 
 環境変数 (.env):
-    SHAPECHANGE_CANVA_ACCESS_TOKEN  このリポジトリ用の Canva 連携のアクセストークン
-                                    （取得と更新は ``python -m src.tools.refresh_canva_token``）
-    CANVA_EXPORT_FORMAT             png / jpg（既定 png）
+    CANVA_ACCESS_TOKEN   Canva 連携のアクセストークン（GeneratorsAI と同じ連携）
+    CANVA_EXPORT_FORMAT  png / jpg（既定 png）
 
-GeneratorsAI の ``CANVA_ACCESS_TOKEN`` は読まない。Canva のリフレッシュトークンは使うたびに
-入れ替わるため、2 つのサーバーが同じ連携を共有すると片方が失効する。
+Canva の連携は GeneratorsAI と 1 つを共有する（2026-12-07 User 決定）。Secret Manager の ``CANVA_*`` を
+GeneratorsAI のワークフロー（``refresh-canva-token.yml``）だけが更新し、このリポジトリは読むだけにする。
+リフレッシュトークンは 1 回しか使えないので、更新する役が 2 つあると鎖が切れる。
+Cloud Run の中では、使うたびに Secret Manager の最新版を読む（``canva/token_store.py``）。
 """
 
 from __future__ import annotations
@@ -25,9 +26,10 @@ from pathlib import Path
 
 from ..utils.image_io import save_image_bytes
 from ..utils.provider import ProviderError
+from . import token_store
 
 _API_BASE = "https://api.canva.com/rest/v1"
-TOKEN_ENV = "SHAPECHANGE_CANVA_ACCESS_TOKEN"
+TOKEN_ENV = "CANVA_ACCESS_TOKEN"
 
 
 class CanvaLimitError(ProviderError):
@@ -35,7 +37,8 @@ class CanvaLimitError(ProviderError):
 
 
 def access_token() -> str:
-    return (os.environ.get(TOKEN_ENV) or "").strip()
+    """アクセストークン。Cloud Run の中では Secret Manager の最新版（定期更新のため）、外では環境変数。"""
+    return token_store.access_token()
 
 
 def _request(method: str, url: str, token: str, *, body: bytes | None = None,
@@ -107,8 +110,8 @@ def export_via_canva(image: Path, out_dir: Path, title: str) -> list[Path]:
             raise CanvaLimitError(f"Canva の利用制限 (HTTP {err.code})") from err
         if getattr(err, "code", None) == 401:
             raise ProviderError(
-                "Canva のアクセストークンが失効しています。shapechange_refresh_canva_token か "
-                "`python -m src.tools.refresh_canva_token --use-refresh-token` で更新してください。") from err
+                "Canva のアクセストークンが失効しています。GeneratorsAI の Actions「Refresh Canva token」を手動で"
+                "実行してから、shapechange_refresh_canva_token で読み直してください。") from err
         raise ProviderError(f"Canva の処理に失敗しました: {type(err).__name__}: {err}") from err
     if not saved:
         raise ProviderError("Canva の書き出し結果が空でした。")

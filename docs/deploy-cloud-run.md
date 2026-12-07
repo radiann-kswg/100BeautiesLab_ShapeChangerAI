@@ -10,7 +10,7 @@ claude.ai の Web やスマホからコネクタとして使うための配置�
 | URL | `https://shapechanger-ai-<プロジェクト番号>.asia-northeast1.run.app`（コネクタに登録するのは末尾に `/mcp` を付けたもの）。プロジェクト番号は `gcloud projects describe <PROJECT_ID> --format="value(projectNumber)"` で確かめる |
 | 公開範囲 | 認証なしで呼べる（`allUsers` に `roles/run.invoker`）。MCP の認証は OAuth で、接続のたびに合言葉の確認画面を通す（下の「公開範囲について」） |
 | インスタンス | 最小 0・最大 1、メモリー 1Gi、CPU は常時割り当て、タイムアウト 3600 秒 |
-| 秘密の値 | Secret Manager の `MCP_AUTH_PASSPHRASE`（コネクタの合言葉。GeneratorsAI と同じシークレット）・`GEMINI_API_KEY`・`OPENAI_API_KEY`・`DRIVE_*`（最新版）。Canva の連携（`SHAPECHANGE_CANVA_*` の 4 件）は、4 件とも Secret Manager にあるときだけ渡す（下の「Canva の連携」） |
+| 秘密の値 | Secret Manager の `MCP_AUTH_PASSPHRASE`（コネクタの合言葉。GeneratorsAI と同じシークレット）・`GEMINI_API_KEY`・`OPENAI_API_KEY`・`DRIVE_*`（最新版）。Canva の連携（`CANVA_*` の 4 件。GeneratorsAI と共有）は、ワークフローの `DEPLOY_CANVA_SECRETS: "1"` で渡す（下の「Canva の連携」） |
 | 完成画像 | Drive（GeneratorsAI と同じフォルダー、名前は `shapechange_` で始まる） |
 | 中間画像 | GCS のバケット（GeneratorsAI と共用）、接頭辞 `shapechange/`。バケット名は、環境変数 `DEPLOY_GCS_BUCKET` か、配置済みのサービスの設定を引き継ぐ。署名付き URL（7 日間有効）で返す |
 | 入力画像 | 同じバケットの `shapechange/uploads/<日付>/`。`shapechange_create_upload_slot` の署名付き PUT URL（15 分有効）で受け取る。7 日で消す（下の「入力画像の置き場」） |
@@ -23,7 +23,7 @@ claude.ai の Web やスマホからコネクタとして使うための配置�
 
 コネクタの接続（OAuth の認可）は、合言葉の確認画面（`/consent`）を通す。合言葉は Secret Manager の `MCP_AUTH_PASSPHRASE` で、GeneratorsAI のコネクタと同じものを使う。合言葉が未設定のサーバーは接続をすべて断り、`MCP_ISSUER_URL` が無いサーバーは起動を断る。合言葉は 1 件の接続で 5 回まで、全体で 10 分に 10 回まちがえると、しばらく受け付けない。
 
-合言葉を知っている人は、課金を伴う生成、GCS に残った中間画像の一覧と取得、Canva のトークンの更新を呼べる。利用者ごとの本人確認はしない。合言葉を変えるときは、Secret Manager に新しい版を足して配置し直す。サインインの状態は GCS に残るが（下の「制約」）、保存する名前は合言葉を鍵にしたハッシュなので、合言葉を変えると発行済みのトークンはどれも通らなくなり、全員が再サインインになる。
+合言葉を知っている人は、課金を伴う生成、GCS に残った中間画像の一覧と取得、Canva のトークンの読み直しを呼べる。利用者ごとの本人確認はしない。合言葉を変えるときは、Secret Manager に新しい版を足して配置し直す。サインインの状態は GCS に残るが（下の「制約」）、保存する名前は合言葉を鍵にしたハッシュなので、合言葉を変えると発行済みのトークンはどれも通らなくなり、全員が再サインインになる。
 
 ```sh
 # 合言葉を登録する（初回は create、変えるときは versions add）。値は標準入力で渡し、画面にもコマンドラインにも出さない
@@ -76,7 +76,7 @@ python deploy/deploy_cloud_run.py                # ビルドして配置する
 | Workload Identity のプロバイダー | 属性の条件（`attribute-condition`）で、このリポジトリからの実行を許す。GeneratorsAI と同じプロバイダーを使うなら、条件を 2 つのリポジトリの並びにする |
 | サービスアカウント | このリポジトリの `principalSet`（`…/attribute.repository/<オーナー>/<リポジトリ>`）に `roles/iam.workloadIdentityUser` を付ける。プロジェクトでは `roles/run.admin`・`roles/artifactregistry.writer`・`roles/iam.serviceAccountUser` が要る（GeneratorsAI の配置と同じ） |
 
-このサービスアカウントは、Secret Manager の一覧とプロジェクト番号を読めない。そのため、issuer の URL とバケット名はシークレットから渡し、Canva の連携（`SHAPECHANGE_CANVA_*`）は既定では渡さない。4 件を Secret Manager に登録したあとは、ワークフローの配置のステップに環境変数 `DEPLOY_CANVA_SECRETS: "1"` を足す。
+このサービスアカウントは、Secret Manager の一覧とプロジェクト番号を読めない。そのため、issuer の URL とバケット名はシークレットから渡し、Canva の連携（`CANVA_*`、GeneratorsAI と共有）は、ワークフローの配置のステップで `DEPLOY_CANVA_SECRETS: "1"` を指定して渡す（2026-12-07 に設定）。
 
 Tripo の構造確認（`tripo_check`）の鍵 `TRIPO_API_KEY` も同じ扱いにする。GitHub のリポジトリシークレットに置いても Cloud Run には届かない。Secret Manager の `TRIPO_API_KEY` は GeneratorsAI の配置が GitHub のシークレットから同期し（GeneratorsAI PR #49）、両サービス共通の実行サービスアカウントに読み取りが付いているので、ワークフローの配置のステップで `DEPLOY_TRIPO_SECRET: "1"` を指定して参照する（2026-11-26 に設定）。鍵を入れ替えるときは、GeneratorsAI のリポジトリシークレットを更新して GeneratorsAI を配置し直す。鍵が無いと、`tripo_check` は「確かめられませんでした」と記録され、生成そのものは続く。
 
@@ -104,18 +104,12 @@ Cloud Run のサービスアカウントには、読み取り用の署名付き 
 
 ## Canva の連携
 
-Canva 仕上げを Cloud Run でも行う場合の手順。連携の作成とトークンの取得は [src/README.md](../src/README.md) の「Canva の連携」。連携はまだ作っていないので、この手順は実際には通していない。
+Canva の連携は GeneratorsAI と 1 つを共有する（2026-12-07 User 決定）。Secret Manager の `CANVA_*` 4 件は GeneratorsAI と同じシークレットで、GeneratorsAI の配置が使うものがそのまま読める（Cloud Run の実行サービスアカウントは両サービス共通で、4 件の読み取りが付いている）。配置のワークフローは `DEPLOY_CANVA_SECRETS: "1"` で 4 件を渡す。
 
-1. PC でトークンを取得したあと、`.env` の `SHAPECHANGE_CANVA_*` 4 件を Secret Manager へ登録する。無いシークレットは作り、有るものには新しい版を足す。値は標準入力で渡すので、画面にもコマンドラインにも出ない。
-
-   ```sh
-   python -m src.tools.refresh_canva_token --push-secrets <PROJECT_ID>
-   ```
-
-2. 上の「配置と更新」のコマンドで配置し直す。4 件がそろっていれば「Canva の連携（SHAPECHANGE_CANVA_*）を渡します。」と表示される。
-3. Cloud Run のサービスアカウントに、4 件を読む権限（`roles/secretmanager.secretAccessor`）と、トークンの 2 件の版を足して消す権限（`roles/secretmanager.secretVersionManager`）があることを確かめる。版を足せないと、`shapechange_refresh_canva_token` で更新したトークンを保存できず、結果の `saved_to` が空になる。版を消せないと、更新のたびに古い版が残り、その数だけ Secret Manager の料金がかかる。
-
-Cloud Run は、インスタンスの起動時に Secret Manager の最新版を読む。アクセストークンは短い時間で失効するので、Canva 仕上げを使う生成の前に `shapechange_refresh_canva_token` で更新する。
+- リフレッシュトークンは 1 回しか使えず、更新のたびに新しい値が返る。**Secret Manager のトークンを更新するのは GeneratorsAI の定期ワークフロー（`refresh-canva-token.yml`、3 時間おき）だけ**にする。このリポジトリにはワークフローを置かず、GitHub のリポジトリシークレットや別の `.env` にも古い写しを残さない。
+- Cloud Run の環境変数のシークレットは起動時にしか読まれないので、サーバーは Canva を使うたびに Secret Manager の最新版を読み直す（[src/canva/token_store.py](../src/canva/token_store.py)、5 分キャッシュ）。読めないときは起動時の環境変数を使う。
+- `shapechange_refresh_canva_token` は Canva を呼ばず、Cloud Run の中で最新版を読み直すだけ（PC のサーバーでは何もせずに案内を返す）。失効していたら、GeneratorsAI の Actions の「Refresh Canva token」を手動で実行する。
+- 鎖が切れたとき（GeneratorsAI のワークフローが失敗したとき）は、PC で取り直して `python -m src.tools.refresh_canva_token --push-secrets <PROJECT_ID>` で登録し直す（[src/README.md](../src/README.md) の「Canva の連携」）。
 
 ## コネクタの登録
 

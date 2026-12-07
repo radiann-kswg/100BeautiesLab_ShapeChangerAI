@@ -15,7 +15,6 @@ import tempfile
 import threading
 import time
 import types
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -290,29 +289,6 @@ def test_observation_failure_waits_for_the_users_answer():
         tools.MANAGER.answer_reference(job_id, waiting["confirmation"]["request_id"], False)
         done = _wait(job_id, ("pending", "running", "awaiting_confirmation"))
     assert done["status"] == "succeeded" and done["result"]["status"] == "cancelled" and not generator.calls
-
-
-def test_concurrent_canva_refreshes_are_serialized():
-    from src.tools import refresh_canva_token as canva_token
-
-    active = maximum = 0
-    active_lock = threading.Lock()
-
-    def refresh_and_store():
-        nonlocal active, maximum
-        with active_lock:
-            active += 1
-            maximum = max(maximum, active)
-        time.sleep(0.05)
-        with active_lock:
-            active -= 1
-        return {"status": "ok"}
-
-    with patch.object(canva_token, "refresh_and_store", side_effect=refresh_and_store):
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            results = list(pool.map(lambda _: tools.refresh_canva_token(), range(2)))
-    assert results == [{"status": "ok"}, {"status": "ok"}]
-    assert maximum == 1
 
 
 def test_lists_for_choosing_inputs():
