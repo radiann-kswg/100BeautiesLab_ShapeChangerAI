@@ -1,15 +1,17 @@
 """tools/refresh_canva_token.py — ShapeChangerAI 用の Canva 連携のアクセストークンを取得・更新する。
 
 GeneratorsAI の ``src/tools/refresh_canva_token.py`` と同じ方法（OAuth 2.0 の PKCE とリフレッシュトークン）。
-連携は GeneratorsAI と分けてあり、環境変数は ``SHAPECHANGE_CANVA_*`` を使う。
+Canva の連携は GeneratorsAI と 1 つを共有し、環境変数・Secret Manager とも ``CANVA_*`` を使う（2026-12-07 User 決定）。
+Secret Manager のトークンは GeneratorsAI のワークフローだけが更新する。Cloud Run の中の
+``shapechange_refresh_canva_token`` は Canva を呼ばず、Secret Manager の最新版を読み直すだけにする。
 
     python -m src.tools.refresh_canva_token                        # 初回: ブラウザで許可して取得する
     python -m src.tools.refresh_canva_token --use-refresh-token    # 2 回目以降: ブラウザなしで更新する
     python -m src.tools.refresh_canva_token --push-secrets PROJECT # .env の 4 件を Secret Manager へ登録する
 
 環境変数 (.env):
-    SHAPECHANGE_CANVA_CLIENT_ID / SHAPECHANGE_CANVA_CLIENT_SECRET     Canva の連携（Developer Portal）の値
-    SHAPECHANGE_CANVA_ACCESS_TOKEN / SHAPECHANGE_CANVA_REFRESH_TOKEN  このスクリプトが書き込む
+    CANVA_CLIENT_ID / CANVA_CLIENT_SECRET     Canva の連携（Developer Portal）の値
+    CANVA_ACCESS_TOKEN / CANVA_REFRESH_TOKEN  このスクリプトが書き込む
 
 Canva の連携には、Redirect URL に ``REDIRECT_URI``、スコープに ``SCOPES`` の 5 件を設定する。
 リフレッシュトークンは 1 回使うと新しいものに入れ替わるので、更新したら必ず保存する。
@@ -35,12 +37,13 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
+from ..canva import token_store
 from ..canva.generate import TOKEN_ENV as ACCESS_ENV
 from ..utils.paths import project_root
 
-REFRESH_ENV = "SHAPECHANGE_CANVA_REFRESH_TOKEN"
-CLIENT_ID_ENV = "SHAPECHANGE_CANVA_CLIENT_ID"
-CLIENT_SECRET_ENV = "SHAPECHANGE_CANVA_CLIENT_SECRET"
+REFRESH_ENV = "CANVA_REFRESH_TOKEN"
+CLIENT_ID_ENV = "CANVA_CLIENT_ID"
+CLIENT_SECRET_ENV = "CANVA_CLIENT_SECRET"
 SECRET_NAMES = (ACCESS_ENV, REFRESH_ENV, CLIENT_ID_ENV, CLIENT_SECRET_ENV)
 
 REDIRECT_URI = "http://127.0.0.1:3001/oauth/redirect"
@@ -92,7 +95,9 @@ def _token_request(fields: dict[str, str]) -> dict[str, str]:
 
 def refresh_access_token() -> dict[str, str]:
     """リフレッシュトークンでアクセストークンを更新する（ブラウザは使わない）。"""
-    return _token_request({"grant_type": "refresh_token", "refresh_token": _require(REFRESH_ENV)})
+    # Cloud Run の中では Secret Manager の最新版を使う（起動時の環境変数は、定期更新で使用済みになっていることがある）
+    refresh = token_store.secret(REFRESH_ENV, fresh=True) or _require(REFRESH_ENV)
+    return _token_request({"grant_type": "refresh_token", "refresh_token": refresh})
 
 
 def authorization_url(client_id: str, challenge: str, state: str) -> str:
@@ -179,37 +184,30 @@ def update_env_file(path: Path, values: dict[str, str]) -> None:
 def _store_in_secret_manager(values: dict[str, str]) -> str:
     """Secret Manager に新しい版を足す。足せなかったときは理由を返す（足せたら空文字）。"""
     try:
-        import google.auth  # type: ignore
-        from google.cloud import secretmanager  # type: ignore
+        import google.auth  # type: ignore  # noqa: F401
+        from google.cloud import secretmanager  # type: ignore  # noqa: F401
     except ImportError:
         return "google-cloud-secret-manager が入っていません"
-    try:
-        project = (os.environ.get("GOOGLE_CLOUD_PROJECT") or "").strip() or google.auth.default()[1]
-        if not project:
-            return "GCP のプロジェクトが分かりません"
-        client = secretmanager.SecretManagerServiceClient()
-        # リフレッシュトークンを先に保存する（こちらを失うと、ブラウザでの取り直しが必要になる）
-        for name in sorted(values, key=lambda name: name != REFRESH_ENV):
-            version = client.add_secret_version(request={"parent": f"projects/{project}/secrets/{name}",
-                                                         "payload": {"data": values[name].encode("utf-8")}})
-            _destroy_previous_version(client, version.name)
-    except Exception as err:  # noqa: BLE001 — 資格情報・権限・シークレットの有無など
-        return type(err).__name__
-    return ""
+    return token_store.store(values)
 
 
-def _destroy_previous_version(client: Any, new_version: str) -> None:
-    """1 つ前の版を消す。入れ替わる前のトークンはもう使えず、版は残っているだけで課金されるため。"""
-    secret, _, number = new_version.rpartition("/versions/")
-    if number.isdigit() and int(number) > 1:
-        try:
-            client.destroy_secret_version(request={"name": f"{secret}/versions/{int(number) - 1}"})
-        except Exception:  # noqa: BLE001 — 消す権限が無くても、新しい版の保存はできている
-            pass
+def reload_from_secret_manager() -> dict[str, Any]:
+    """Cloud Run の中で、Secret Manager の最新のアクセストークンを読み直す（Canva は呼ばない）。"""
+    if not token_store.secret(ACCESS_ENV, fresh=True):
+        raise CanvaTokenError(f"Secret Manager の {ACCESS_ENV} を読めませんでした。")
+    return {"status": "ok", "saved_to": [], "secret_manager_note": "", "env_file_note": "",
+            "message": ("Secret Manager の最新のアクセストークンを読み直しました。トークンの更新は GeneratorsAI の"
+                        "ワークフロー（refresh-canva-token.yml）が 3 時間おきに行います。失効しているときは、"
+                        "GeneratorsAI の Actions から手動で実行してください。")}
 
 
 def refresh_and_store(env_file: Path | None = None) -> dict[str, Any]:
-    """トークンを更新し、.env（あれば）と Secret Manager（使えれば）へ保存する。MCP サーバーから呼ぶ。"""
+    """トークンを更新し、.env（あれば）と Secret Manager（使えれば）へ保存する。MCP サーバーから呼ぶ。
+
+    Cloud Run の中では更新せず、Secret Manager の最新版を読み直す（更新する役は GeneratorsAI のワークフローだけ）。
+    """
+    if token_store.on_cloud_run():
+        return reload_from_secret_manager()
     tokens = refresh_access_token()
     env_file = env_file or project_root() / ".env"
     saved: list[str] = []
@@ -259,7 +257,7 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--use-refresh-token", action="store_true",
                       help="リフレッシュトークンで更新する（ブラウザなし。2 回目以降）")
     mode.add_argument("--push-secrets", metavar="PROJECT",
-                      help=".env の SHAPECHANGE_CANVA_* 4 件を Secret Manager へ登録する（トークンは取得しない）")
+                      help=".env の CANVA_* 4 件を Secret Manager へ登録する（トークンは取得しない）")
     parser.add_argument("--timeout", type=int, default=120, help="ブラウザでの許可を待つ秒数（既定 120）")
     args = parser.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):

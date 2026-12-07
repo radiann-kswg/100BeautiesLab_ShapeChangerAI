@@ -329,24 +329,28 @@ Stage 5 はやり直しの理由が左右反転だけなら、元の清書を部
 
 - 画像モデル: `GEMINI_API_KEY` と `GEMINI_IMAGE_MODEL`（未設定なら `GEMINI_REFERENCE_MODEL`）、`OPENAI_API_KEY` と `OPENAI_IMAGE_MODEL`。既定の `mixed` は両方のキーを使う。
 - 検査: `OPENAI_API_KEY` と `SHAPECHANGE_VISION_MODEL`（既定 `gpt-6.2-sol`）。GeneratorsAI の `GPT_MODEL` は読まない（2026-11-26 に gpt-4o から替えた。比較は Issue #25）。
-- Canva: `SHAPECHANGE_CANVA_ACCESS_TOKEN`（取得と更新は下の「Canva の連携」）。GeneratorsAI の `CANVA_ACCESS_TOKEN` は読まない。Canva のリフレッシュトークンは使うたびに入れ替わるので、連携を共有すると片方が失効する。
+- Canva: `CANVA_ACCESS_TOKEN`（GeneratorsAI と同じ連携。取得と更新は下の「Canva の連携」）。
 
 ### Canva の連携
 
-Stage 5 の Canva 仕上げは、ShapeChangerAI 用に作った Canva の連携で行う。トークンの取得と更新の方法は GeneratorsAI と同じ（OAuth 2.0 の PKCE とリフレッシュトークン）で、環境変数は `SHAPECHANGE_CANVA_*` に分けている。連携はまだ作っていないので、この手順は実際の Canva API では確かめていない（トークンのやり取りは偽物でテストしている）。
+Stage 5 の Canva 仕上げは、GeneratorsAI と同じ 1 つの Canva の連携で行う（2026-12-07 User 決定）。環境変数と Secret Manager のシークレットは、どちらも `CANVA_*`（`CANVA_CLIENT_ID`・`CANVA_CLIENT_SECRET`・`CANVA_ACCESS_TOKEN`・`CANVA_REFRESH_TOKEN`）で、GeneratorsAI と同じ値を使う。
 
-1. Canva の Developer Portal で連携を作る（[Canva Connect](https://www.canva.dev/docs/connect/)）。Redirect URL に `http://127.0.0.1:3001/oauth/redirect` を登録し、スコープは `asset:read`・`asset:write`・`design:content:read`・`design:content:write`・`design:meta:read` を有効にする。
-2. 連携の Client ID と Client Secret を、`.env` の `SHAPECHANGE_CANVA_CLIENT_ID` と `SHAPECHANGE_CANVA_CLIENT_SECRET` に入れる。
-3. トークンを取得する。表示された URL をブラウザで開いて許可すると、`.env` の `SHAPECHANGE_CANVA_ACCESS_TOKEN` と `SHAPECHANGE_CANVA_REFRESH_TOKEN` が書き込まれる。トークンの値は画面に出ない。
+リフレッシュトークンは 1 回使うと新しいものに入れ替わる。更新する役が 2 つあると、古い方で更新した時点で鎖が切れるので、**Secret Manager のトークンを更新するのは GeneratorsAI の定期ワークフロー（`refresh-canva-token.yml`、3 時間おき）だけ**にする。
+
+- Cloud Run の中では、Canva を使うたびに Secret Manager の最新版を読む（`src/canva/token_store.py`）。コネクタの `shapechange_refresh_canva_token` は Canva を呼ばず、最新版を読み直すだけ。
+- Canva 仕上げが 401 で省かれたとき（理由は `run_meta.json` の Stage 5 の記録に残る）は、GeneratorsAI の Actions の「Refresh Canva token」を手動で実行してから生成し直す。
+- PC で Canva 仕上げを試すときも、`--use-refresh-token` で更新しない（Secret Manager の鎖が切れる）。PC の `.env` のアクセストークンは、Secret Manager の最新版を写して使う。
+
+鎖が切れたとき（GeneratorsAI のワークフローが「Canva が更新を受け付けませんでした」で失敗したとき）だけ、PC で取り直して Secret Manager へ入れ直す。
+
+1. Canva の連携は Developer Portal にある（[Canva Connect](https://www.canva.dev/docs/connect/)）。Redirect URL は `http://127.0.0.1:3001/oauth/redirect`、スコープは `asset:read`・`asset:write`・`design:content:read`・`design:content:write`・`design:meta:read`。
+2. `.env` の `CANVA_CLIENT_ID` と `CANVA_CLIENT_SECRET` に連携の値を入れ、引数なしで取得する。表示された URL をブラウザで開いて許可すると、`.env` の `CANVA_ACCESS_TOKEN` と `CANVA_REFRESH_TOKEN` が書き込まれる。トークンの値は画面に出ない。
+3. `--push-secrets` で Secret Manager へ登録する（GeneratorsAI と共有のシークレットに新しい版が足される）。
 
 ```sh
-python -m src.tools.refresh_canva_token                        # 初回: ブラウザで許可して取得する
-python -m src.tools.refresh_canva_token --use-refresh-token    # 2 回目以降: ブラウザなしで更新する
+python -m src.tools.refresh_canva_token                          # ブラウザで許可して取得する
+python -m src.tools.refresh_canva_token --push-secrets <PROJECT> # .env の CANVA_* 4 件を Secret Manager へ登録する
 ```
-
-アクセストークンは短い時間で失効する。失効していると Canva 仕上げだけが省かれ、完成画像は Canva を通さないものになる（理由は `run_meta.json` の Stage 5 の記録に残る）。そのときは `--use-refresh-token` か、コネクタの `shapechange_refresh_canva_token` で更新してから生成し直す。コネクタのツールは、新しいトークンを `.env`（あれば）と Secret Manager（使えれば）へ保存し、保存できた場所を結果の `saved_to` に返す。Secret Manager では、新しい版を足したあとに 1 つ前の版を消す（入れ替わる前のトークンはもう使えず、版は残っているだけで課金されるため）。
-
-リフレッシュトークンは 1 回使うと新しいものに入れ替わる。PC の `.env` と Secret Manager が同じトークンを持っているとき、片方で更新すると、もう片方のリフレッシュトークンは使えなくなる。使えなくなったら、PC で引数なしの取得からやり直し、Cloud Run で使う分は登録し直す（[docs/deploy-cloud-run.md](../docs/deploy-cloud-run.md) の「Canva の連携」）。
 
 ## 出力
 

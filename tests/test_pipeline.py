@@ -1122,15 +1122,14 @@ def test_canva_finishing_runs_only_with_this_repos_own_token():
         return [save_image_bytes(_PNG, Path(out_dir) / f"{image.stem}_canva_01.png")]
 
     original = final_generator.canva.export_via_canva
-    saved = {key: os.environ.pop(key, None) for key in ("SHAPECHANGE_CANVA_ACCESS_TOKEN", "CANVA_ACCESS_TOKEN")}
+    saved = {key: os.environ.pop(key, None) for key in ("CANVA_ACCESS_TOKEN",)}
     final_generator.canva.export_via_canva = fake_export
     try:
-        os.environ["CANVA_ACCESS_TOKEN"] = "generators-ai-token"      # GeneratorsAI の連携は使わない
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp:                     # トークンが無ければ Canva を省く
             _run(["--badge", "57", "--mode", "4", "--out", tmp, "--rough-count", "1"],
                  generate=_FakeGenerator(), vision=_fake_vision([_OK]))
         assert not exported
-        os.environ["SHAPECHANGE_CANVA_ACCESS_TOKEN"] = "own-token"
+        os.environ["CANVA_ACCESS_TOKEN"] = "shared-token"              # GeneratorsAI と同じ連携
         with tempfile.TemporaryDirectory() as tmp:
             _run(["--badge", "57", "--mode", "4", "--out", tmp, "--rough-count", "1"],
                  generate=_FakeGenerator(), vision=_fake_vision([_OK]))

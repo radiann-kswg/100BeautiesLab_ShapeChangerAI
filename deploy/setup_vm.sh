@@ -13,7 +13,7 @@ set -euo pipefail
 APP_DIR=/opt/shapechanger
 BRANCH="${SHAPECHANGE_BRANCH:-main}"
 REPO=https://github.com/radiann-kswg/100BeautiesLab_ShapeChangerAI.git
-# Secret Manager から読む値。Canva は GeneratorsAI の連携を流用しないので入れない
+# Secret Manager から読む値。Canva は入れない（GeneratorsAI と共有の連携で、Cloud Run が Secret Manager から読む）
 SECRETS="GEMINI_API_KEY OPENAI_API_KEY DRIVE_FOLDER_ID DRIVE_CLIENT_ID DRIVE_CLIENT_SECRET DRIVE_REFRESH_TOKEN"
 # 作り直しても既存の .env から引き継ぐ行（秘密でない設定）
 KEEP='GEMINI_IMAGE_MODEL|GEMINI_REFERENCE_MODEL|GEMINI_IMAGE_SLEEP|OPENAI_IMAGE_MODEL|OPENAI_IMAGE_QUALITY|SHAPECHANGE_VISION_MODEL|GCS_BUCKET|GCS_PREFIX'
