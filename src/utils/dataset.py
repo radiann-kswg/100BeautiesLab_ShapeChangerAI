@@ -596,10 +596,15 @@ def summarize_character(record: dict[str, Any], form: str | None = None, *,
 
 # ── 参照画像 ──────────────────────────────────────────────────────────
 
+# 尾の部位図（attr/tailsUnit）は、キャラクターを背面から見た向きで描いてある（User 2026-12-07）。
+# 背面から見た図では画面の右が本人の右（prompt_builder の SIDE_RULE と同じ決まり）。333 の三つ編みの尾が
+# 不自然になることがあり、向きを書けば改善するかを本番で確かめる（User の見立て）。
+TAILS_UNIT_ROLE = "公式部位図（尾の構造。キャラクターを背面から見た向きの図で、画面の右が本人の右）"
+
 # CreationsDB の画像フォルダー名 → 参照画像の役割ラベル。該当なしは公式イラスト。
 _REFERENCE_ROLES = {
     "concept": "公式設定画",
-    "tailsUnit": "公式部位図（尾の構造）",
+    "tailsUnit": TAILS_UNIT_ROLE,
     "catalog": "公式キャラクターデザイン表",
 }
 _DEFAULT_REFERENCE_ROLE = "公式イラスト（変形前の姿）"
