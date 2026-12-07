@@ -82,7 +82,15 @@ QUICK_EDIT_HEADER = (
 
 
 class PipelineInputError(ValueError):
-    """キャラクター・形状・参照などの指定が実行できない内容だった。"""
+    """キャラクター・形状・参照などの指定が実行できない内容だった。
+
+    生成前の内容判定で止めたときは ``screening`` に判定の記録（作品・ポリシーの版・聞き直しの回数・当たった項目）を持つ。
+    依頼の文面は残さない（#62）。
+    """
+
+    def __init__(self, message: str, screening: dict[str, Any] | None = None):
+        super().__init__(message)
+        self.screening = screening
 
 
 class ContentBlocked(RuntimeError):
@@ -680,6 +688,11 @@ def build_plan(args: argparse.Namespace, argv: list[str] | None = None, *,
         subjects: list[Subject] = []
         policy = content_policy.load()
         content_policy.check_permits(args.permit, [record for record, _ in targets], policy)
+        # 対象の無い許可は、いま決まる作品に固定して記録する（改稿で引き継いでも別の作品へ移らない。#62）
+        qualified = content_policy.qualify_permits(args.permit, [record for record, _ in targets], policy)
+        if qualified != list(args.permit or []):
+            argv = [*_without_permits(argv or []), *(f"--permit={permit}" for permit in qualified)]
+            args.permit = qualified
         for number, (record, entry) in enumerate(targets, start=1):
             character = dataset.summarize_character(record, _subject_form(record, entry, args.form, joint),
                                                     state=entry.get("state") or "",
@@ -786,6 +799,18 @@ def _request_lines(plan: Plan) -> list[str]:
     return lines
 
 
+def _without_permits(argv: list[str]) -> list[str]:
+    kept, skip = [], False
+    for arg in argv:
+        if skip or arg.startswith("--permit="):
+            skip = False
+            continue
+        skip = arg == "--permit"
+        if not skip:
+            kept.append(arg)
+    return kept
+
+
 def screen_content(plan: Plan, vision: Vision) -> dict[str, Any] | None:
     """生成の前に、依頼の内容が原著作者のガイドラインの禁止事項に当たらないかを判定する。
 
@@ -807,20 +832,30 @@ def screen_content(plan: Plan, vision: Vision) -> dict[str, Any] | None:
         return None
     requests = _request_lines(plan)
     mark = len(vision_retries())
+    works = sorted({restriction["work_key"] for restriction in restrictions})
+
+    def stopped(status: str, items: list[str]) -> dict[str, Any]:
+        # 生成前に止めた実行でも、判定に使った作品・版・聞き直しの回数を追えるようにする（#62）
+        record = {"status": status, "items": items, "works": works, "policy": content_policy.version(),
+                  "retries": len(vision_retries()) - mark}
+        print("[INFO] 生成前の内容判定: " + json.dumps(record, ensure_ascii=False), file=sys.stderr)
+        return record
+
     try:
         hits = content_policy.screen(requests, restrictions, vision)
     except (ProviderError, ValueError) as err:
-        raise PipelineInputError(f"原著作者のガイドラインに当たるかを判定できなかったため、生成しません: {err}") from err
+        raise PipelineInputError(f"原著作者のガイドラインに当たるかを判定できなかったため、生成しません: {err}",
+                                 stopped("unchecked", [])) from err
     if hits:
         permit = any(item["kind"] != "prohibited" for restriction in restrictions for item in restriction["restricted"])
         raise PipelineInputError(
             "原著作者のガイドラインに当たるため、生成しません: "
             + " / ".join(f"{hit['item']}（{hit['reason']}）" for hit in hits)
             + ("。「許可が必要」の項目で原著作者の許可を得ている場合は、--permit（コネクタは permits）に項目名を指定してください。"
-               if permit else ""))
+               if permit else ""), stopped("violation", [hit["item"] for hit in hits]))
     return {"requests": requests, "hits": [],
             "permitted": sorted({name for restriction in restrictions for name in restriction["permitted"]}),
-            "works": sorted({restriction["work_key"] for restriction in restrictions}),
+            "works": works,
             "policy": content_policy.version(), "retries": len(vision_retries()) - mark,
             # 生成前の判定は依頼の文面だけを見る。入力画像そのもの（加筆の起点・赤入れ・参考）は、生成後の画像の
             # 内容検査（Stage 4・5、--quick の出力前の検査）で確かめる
@@ -1111,6 +1146,9 @@ def execute(
             vision=vision, fallback_to_rough=not plan.joint, review=joint_review if plan.joint else review,
             allow_mirror=allow_mirror, joint_subject_names=names if plan.joint else None,
             release=lambda image: content_policy.releasable(content_of(image)),
+            restrictions=list(dict.fromkeys(
+                line for subject in plan.subjects for line in content_policy.prompt_lines(
+                    subject.character.get("content_restrictions"), subject.character["name_ja"] if plan.joint else ""))),
         )
     except ReferenceCancelled as err:
         return finish("cancelled", [], [str(err)], {})
@@ -1330,10 +1368,10 @@ def preview(argv: list[str], *, ask: Callable[..., dict[str, Any]] | None = None
 def _record_final_issues(report: FinalReview, found: dict[str, Any], name: str = "") -> None:
     reasons = retry_issues(found)
     for issue in reasons:
-        # 禁止事項は品質の指摘と別に数える（同じ「その他」に入れると、装飾の指摘が禁止事項に入れ替わった
-        # やり直しが、形の改善で採用された。#62）
+        # 禁止事項は品質の指摘と別に、項目ごとに数える（同じ「その他」に入れると、装飾の指摘が禁止事項に入れ替わった
+        # やり直しが、形の改善で採用された。1 つのカテゴリにまとめると、禁止事項 A が B に入れ替わったやり直しが通った。#62）
         if content_policy.is_violation(issue):
-            category = "禁止事項"
+            category = issue.strip()
         elif issue in found["shape_issues"]:
             category = "手足" if issue.lstrip().startswith(("手足:", "手足：")) else "形状"
         elif issue.lstrip().startswith(("番号", "重複")):

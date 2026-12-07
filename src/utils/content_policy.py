@@ -238,6 +238,24 @@ def check_permits(permits: list[str] | None, targets: list[Any], policy: dict[st
                          + ("、".join(choices) or "なし"))
 
 
+def qualify_permits(permits: list[str] | None, targets: list[Any], policy: dict[str, Any] | None) -> list[str]:
+    """対象の無い許可を、いま要許可にしている作品の ``作品コード:項目`` に書き直す（:func:`check_permits` の後に呼ぶ）。
+
+    記録した許可を改稿で引き継ぐとき、ポリシーの更新をまたいでも、最初に許可した作品から動かないようにする（#62）。
+    """
+    if not policy or not permits:
+        return list(permits or [])
+    keys = [target if isinstance(target, str) else target.get("work_key") for target in targets]
+    qualified = []
+    for permit in permits:
+        target, name = _parse(permit)
+        works = [] if target else [key for key in dict.fromkeys(keys) if key and any(
+            name in (item["label_ja"], item["label_en"])
+            for kind in ("permit_required", "see_notes") for item in _work(key, policy).get(kind) or [])]
+        qualified.append(f"{_works_code(works[0]) or works[0]}:{name}" if len(works) == 1 else permit)
+    return qualified
+
+
 def _item_detail(work: dict[str, Any], label: str) -> dict[str, Any]:
     return next((entry for entry in work.get("items") or [] if entry.get("label_ja") == label), {})
 
