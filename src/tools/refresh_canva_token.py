@@ -186,7 +186,7 @@ def reload_token() -> dict[str, Any]:
     if not token_store.on_cloud_run():
         raise CanvaTokenError("Cloud Run の外ではトークンを読み直せません（.env の値を使います）。PC で使うときは、"
                               f"Secret Manager の最新の {ACCESS_ENV} を .env に写してください。{REFRESH_GUIDE}")
-    if not token_store.secret(ACCESS_ENV, fresh=True):
+    if not token_store.secret(ACCESS_ENV, fresh=True, strict=True):
         raise CanvaTokenError(f"Secret Manager の {ACCESS_ENV} を読めませんでした。")
     return {"status": "ok", "message": f"Secret Manager の最新のアクセストークンを読み直しました。{REFRESH_GUIDE}"}
 

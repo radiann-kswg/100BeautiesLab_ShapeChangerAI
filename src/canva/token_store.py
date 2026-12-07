@@ -44,11 +44,12 @@ def _client() -> Any:
     return secretmanager.SecretManagerServiceClient()
 
 
-def secret(name: str, *, fresh: bool = False, client_factory: Callable[[], Any] = _client,
+def secret(name: str, *, fresh: bool = False, strict: bool = False, client_factory: Callable[[], Any] = _client,
            clock: Callable[[], float] = time.monotonic) -> str:
     """``name`` の値。Cloud Run の中では Secret Manager の最新版、外では環境変数。
 
     Secret Manager から読めなければ環境変数に戻る（読めなかった理由は表示する）。``fresh`` は覚えた値を使わない。
+    ``strict`` は環境変数に戻らず、Secret Manager から読めなかったら空文字を返す（読み直しの成否を確かめるため）。
     """
     fallback = (os.environ.get(name) or "").strip()
     if not on_cloud_run():
@@ -62,12 +63,13 @@ def secret(name: str, *, fresh: bool = False, client_factory: Callable[[], Any] 
             request={"name": f"projects/{project}/secrets/{name}/versions/latest"})
         value = response.payload.data.decode("utf-8").strip()
     except Exception as err:  # noqa: BLE001 — 権限・ネットワーク・シークレットの有無など
-        print(f"[WARN] Secret Manager から {name} を読めませんでした（{type(err).__name__}）。環境変数を使います。")
-        return fallback
+        print(f"[WARN] Secret Manager から {name} を読めませんでした（{type(err).__name__}）。"
+              + ("" if strict else "環境変数を使います。"))
+        return "" if strict else fallback
     if value:
         _cache[name] = (clock(), value)
         os.environ[name] = value
-    return value or fallback
+    return value or ("" if strict else fallback)
 
 
 def access_token(**kwargs: Any) -> str:
