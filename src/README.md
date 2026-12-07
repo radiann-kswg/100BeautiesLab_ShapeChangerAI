@@ -7,7 +7,7 @@
 | 入力 | 読む場所 | 使う内容 |
 | --- | --- | --- |
 | キャラクター | `_creations-ai/ai-dataset/manifest.jsonl` | 名前・身長・外見の特徴・尾の構造・配色・AI 利用可否・公式画像のパス |
-| 参照画像 | `_creations-ai/creations-db/data/` | 対象キャラクター本人の公式イラスト・設定画・尾の部位図・デザイン表（最大 4 枚）。ほかのキャラクターも一緒に写るイラスト（2 件以上のレコードが参照する絵）は、本人だけの画像があれば使わない |
+| 参照画像 | `_creations-ai/creations-db/data/` | 対象キャラクター本人の公式イラスト・設定画・尾の部位図（背面から見た図。添付ラベルにそう書く）・デザイン表（最大 4 枚）。ほかのキャラクターも一緒に写るイラスト（2 件以上のレコードが参照する絵）は、本人だけの画像があれば使わない |
 | 形状の寸法 | `VRCShader_ShapeChange/`（公開用のシェーダーパッケージ）の `ShapeChange.hlsl` と `ShapeChangeProperties.lilblock` | 16 形状の完成寸法（変形前の身長を 1 とした比）、厚み、顔の比率、四肢と付属物の既定 |
 | 形状の記述 | [`shape/mode_descriptions.json`](shape/mode_descriptions.json) | 輪郭・顔の位置・面と衣装の割り当て・途中の姿（2D 作画向けの言葉） |
 | 内容面の制限 | `_creations-ai/ai-dataset/policy.json` の `content_policy` | 原著作者のガイドラインの違反行為と、作品ごとの禁止・要許可・注釈で条件が決まる項目（下の「ガイドラインの禁止事項」） |
@@ -337,7 +337,7 @@ Stage 5 の Canva 仕上げは、GeneratorsAI と同じ 1 つの Canva の連携
 
 リフレッシュトークンは 1 回使うと新しいものに入れ替わる。更新する役が 2 つあると、古い方で更新した時点で鎖が切れるので、**Secret Manager のトークンを更新するのは GeneratorsAI の定期ワークフロー（`refresh-canva-token.yml`、3 時間おき）だけ**にする。
 
-- Cloud Run の中では、Canva を使うたびに Secret Manager の最新版を読む（`src/canva/token_store.py`）。コネクタの `shapechange_refresh_canva_token` は Canva を呼ばず、最新版を読み直すだけ。
+- Cloud Run の中では、Canva を使うたびに Secret Manager の最新版を読む（`src/canva/token_store.py`）。`CANVA_TOKEN_SOURCE=env` にすると Cloud Run でも環境変数だけを使う（読み直しもできなくなる。既定は空）。コネクタの `shapechange_refresh_canva_token` は Canva を呼ばず、最新版を読み直すだけ。
 - Canva 仕上げが 401 で省かれたとき（理由は `run_meta.json` の Stage 5 の記録に残る）は、GeneratorsAI の Actions の「Refresh Canva token」を手動で実行してから生成し直す。
 - PC で Canva 仕上げを試すときは、Secret Manager の最新の `CANVA_ACCESS_TOKEN` を `.env` に写して使う。ShapeChangerAI のコードは、PC でも Cloud Run でもリフレッシュトークンを使わない（使うと GeneratorsAI の鎖が切れる）。
 

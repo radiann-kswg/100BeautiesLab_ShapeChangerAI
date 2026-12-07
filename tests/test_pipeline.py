@@ -26,10 +26,6 @@ from src.shape.vrc_source import shapechange_root  # noqa: E402
 from src.utils.provider import GenerationResult, ProviderError  # noqa: E402
 from src.utils import content_policy  # noqa: E402
 
-# テストから本物の Tripo を呼ばない。run_pipeline を直接呼ぶテストでも、.env の鍵を load_dotenv が読み込まないよう
-# 先に空にしておく（load_dotenv は既にある環境変数を上書きしない。2026-12-07 にローカルの実行で実 API へ届いた）
-os.environ["TRIPO_API_KEY"] = ""
-
 # ガイドラインの禁止事項（生成前の判定など）は tests/test_content_policy.py で確かめる。ここでは上流に宣言が無い版として流す
 content_policy.load = lambda: None
 
@@ -1128,7 +1124,8 @@ def test_canva_finishing_runs_only_with_this_repos_own_token():
         return [save_image_bytes(_PNG, Path(out_dir) / f"{image.stem}_canva_01.png")]
 
     original = final_generator.canva.export_via_canva
-    saved = {key: os.environ.pop(key, None) for key in ("CANVA_ACCESS_TOKEN",)}
+    saved = {key: os.environ.get(key) for key in ("CANVA_ACCESS_TOKEN",)}
+    os.environ["CANVA_ACCESS_TOKEN"] = ""    # 消すと手元の .env のトークンを load_dotenv が読み込む。空にして「無い」にする
     final_generator.canva.export_via_canva = fake_export
     try:
         with tempfile.TemporaryDirectory() as tmp:                     # トークンが無ければ Canva を省く

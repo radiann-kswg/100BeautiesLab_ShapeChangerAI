@@ -158,6 +158,21 @@ def test_summary_and_references_use_only_the_target_character():
     assert dataset.collect_reference_images({**izuna, "ai_training": {"allowed": False}}, "humanoid") == []
 
 
+def test_tails_unit_reference_says_it_is_drawn_from_behind():
+    # 尾の部位図は背面から見た図（User 2026-12-07）。役割にその向きと、画面の右が本人の右であることを書く。
+    # 役割は生成・検査・観察の添付ラベルにそのまま使われる
+    trinitia = dataset.find_character(badge=333)
+    refs = dataset.collect_reference_images(trinitia, "humanoid")
+    tails = [ref for ref in refs if "/attr/tailsUnit/" in ref["rel"]]
+    assert tails, [ref["rel"] for ref in refs]
+    assert all(ref["role"] == dataset.TAILS_UNIT_ROLE for ref in tails)
+    assert "背面から見た" in dataset.TAILS_UNIT_ROLE and "画面の右が本人の右" in dataset.TAILS_UNIT_ROLE
+    # 背面の図では左右が逆、という既存の左右の決まりと食い違わない
+    from src.pipeline.prompt_builder import SIDE_RULE
+    assert "背面から見た図では逆になる" in SIDE_RULE[0]
+    assert all("背面" not in ref["role"] for ref in refs if ref not in tails)
+
+
 def test_illustrations_shared_with_other_characters_are_not_used_as_references():
     # 2 周年のイラストには 2(ツグ) とバイナが、sphericateDay の絵には 20 とバイナが写る。誰がどこにいるかを
     # 伝えられないので、本人だけの画像があるうちは使わない
