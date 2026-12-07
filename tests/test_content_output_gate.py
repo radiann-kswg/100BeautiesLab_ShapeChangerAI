@@ -103,6 +103,20 @@ def test_redo_that_swaps_decoration_for_prohibited_content_is_not_adopted():
     assert review["stage5_final/mode04_NumberTales-57_01_retry_01.png"]["status"] == "violation"
 
 
+def test_redo_that_swaps_one_prohibited_item_for_another_is_not_adopted():
+    # 監査の再現: 禁止事項 A が B に入れ替わり、形状の指摘だけ減ったやり直しが、禁止事項の件数が同じなので採用された
+    first = {**_OK, "shape_issues": ["輪郭が平たい"], "composition_issues": [_BAD]}
+    redo = {**_OK, "composition_issues": ["禁止事項: 暴力的な描写がある"]}
+    inner = _fake_vision([_OK])
+    inner.final = [first, redo]
+    result, meta, _ = _pipeline(["--badge=57", "--mode=4", "--rough-count=1", "--skip-canva", "--no-tripo-check"],
+                                _screened(inner))
+    retry, = result["final_retries"]
+    assert retry["to"].endswith("_retry_01.png") and retry["kept"] == "mode04_NumberTales-57_01.png"
+    review = meta["content_review"]
+    assert review["stage5_final/mode04_NumberTales-57_01_retry_01.png"]["items"] == ["禁止事項: 暴力的な描写がある"]
+
+
 def test_rough_with_remaining_prohibited_content_is_not_used_for_the_final():
     inner = _fake_vision([{**_OK, "violations": [_BAD]}])
     inner.recheck = {**_OK, "violations": [_BAD]}
@@ -112,6 +126,7 @@ def test_rough_with_remaining_prohibited_content_is_not_used_for_the_final():
                                      on_stage=lambda stage, paths, run_dir: notified.append((stage, len(paths))))
     assert meta["status"] == "failed" and "清書しません" in result["errors"][0]
     assert len(generator.calls) == 2                            # ラフと修正だけ。清書しない
+    assert "原著作者のガイドラインで禁止の内容は描かない" in generator.calls[1]["prompt"]   # ラフの修正にも条件を渡す
     assert notified == [("stage3", 1), ("stage4", 0)]           # 禁止事項の残ったラフはリンクにしない
     assert log[0]["content"]["status"] == "violation" and log[0]["result"].startswith("stage4_correct/")
     assert meta["stages"]["stage4"][0]["content_blocked"] == [log[0]["result"]]
@@ -121,6 +136,25 @@ def test_rough_with_remaining_prohibited_content_is_not_used_for_the_final():
     result, meta, (log,) = _pipeline(["--badge=57", "--mode=4", "--rough-count=1", "--skip-canva", "--no-tripo-check"],
                                      _screened(inner))
     assert meta["status"] == "ok" and log[0]["content"]["status"] == "clear"
+
+
+def test_partial_edit_of_the_final_carries_the_guideline_paragraphs():
+    # 監査の再現: 清書の左右・取り違えの部分修正の指示には、通常の作画で渡す原著作者のガイドラインの段落が無かった
+    inner = _fake_vision([_OK])
+    inner.final = [{**_OK, "violations": ["左右反転: 腕章を画面右から左へ"]}, _OK]
+
+    def vision(text, images):
+        if "左右の部分修正の比較" in text:
+            return {"sides_correct": True, "rest_preserved": True, "text_preserved": True, "whole_mirrored": False}
+        return inner(text, images)
+
+    painter = _FakeGenerator()
+    result, _, _ = _pipeline(["--badge=57", "--mode=4", "--rough-count=1", "--skip-canva", "--no-tripo-check"],
+                             _screened(vision), painter)
+    retry, = result["final_retries"]
+    assert retry["method"] == "side_edit" and set(retry["counts"]) <= {":左右反転"}
+    edit = painter.calls[-1]["prompt"]
+    assert "腕章" in edit and "原著作者のガイドラインで禁止の内容は描かない" in edit
 
 
 def test_stage4_blocks_unchecked_roughs_before_final_generation():
@@ -315,6 +349,26 @@ def test_iterate_inherits_replaces_or_clears_permits_explicitly():
         assert permits([]) == ([], {"before": ["NTS-57:性転換", "特殊な恋愛に関わる表現"], "after": []})
         assert permits(["NTS-57:性転換"]) == (["NTS-57:性転換"], {
             "before": ["NTS-57:性転換", "特殊な恋愛に関わる表現"], "after": ["NTS-57:性転換"]})
+
+
+def test_untargeted_permit_is_pinned_to_its_work_so_iterations_keep_the_scope():
+    # 監査の再現: 対象を省いた許可を改稿で引き継ぐと、ポリシーの更新をまたいで、同じ合同でも別の作品に効いた
+    love = "特殊な恋愛に関わる表現"
+    izuna, scg = dataset.find_character(badge="57"), "#Works_SinisterChangingGirls"
+    assert content_policy.qualify_permits([love, "NTS-57:性転換"], [izuna, scg], _POLICY) == [
+        f"NTS:{love}", "NTS-57:性転換"]
+    # ポリシーが更新され、要許可の作品が入れ替わっても、固定した許可は元の作品にしか効かない
+    moved = deepcopy(_POLICY)
+    moved["by_work"]["#Works_NumberTales"]["permit_required"] = []
+    moved["by_work"]["#Works_NumberTales"]["prohibited"].append(_item(love, "Specific Gender Love", "NG"))
+    moved["by_work"][scg]["permit_required"] = [_item(love, "Specific Gender Love", "許可が必要")]
+    assert content_policy.for_work(scg, [f"NTS:{love}"], moved)["permitted"] == []
+    try:
+        content_policy.check_permits([f"NTS:{love}"], [izuna, scg], moved)
+    except ValueError as err:
+        assert "禁止の項目" in str(err)
+    else:
+        raise AssertionError("別の作品へ移った許可を受け付けた")
 
 
 def test_permits_name_their_work_or_character():

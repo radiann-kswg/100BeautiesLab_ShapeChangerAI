@@ -193,11 +193,14 @@ def generate_finals(
     allow_mirror: bool = False,
     joint_subject_names: list[str] | None = None,
     release: Callable[[Path], bool] | None = None,
+    restrictions: list[str] | None = None,
 ) -> dict[str, Any]:
     """``{"synth", "canva", "all", "notes", "retries", "withheld", "sources"}`` を返す。``all`` が最終的な完成画像。
 
     ``release`` は清書を外へ出してよいか（原著作者のガイドラインの内容判定）を返す関数。出せない清書は
     Canva へ送らず、``all`` に入れずに ``withheld`` へ回す（#62）。``sources`` は Canva の書き出しから元の清書への対応。
+    ``restrictions`` は原著作者のガイドラインの段落（``content_policy.prompt_lines``）。部分修正の指示にも足す
+    （描き直しは ``header`` と ``prompt`` に含まれる。#62）。
 
     ``review`` を渡すと、合同の取り違えの部分修正、清書の描き直し、左右の部分修正をこの順で各 1 回まで行う。
     フォールバック画像は検査結果だけを記録する。改善を再検査できた候補を採用する。
@@ -248,6 +251,7 @@ def generate_finals(
                     *keep_owners,
                     "構図と背景を保ち、指摘部位以外の輪郭・顔・耳・尾・番号・小物は参照1のまま保つ。",
                     _reference_roles(retry_refs),
+                    *(restrictions or []),
                 ])
                 retry_generator, suffix = generator, "mixing_retry"
             elif method == "redraw":
@@ -264,7 +268,8 @@ def generate_finals(
                 if not issues or not original_review.complete:
                     continue
                 retry_refs = _partial_references(image, references)
-                retry_prompt = "\n".join([laterality.EDIT, _reference_roles(retry_refs), *issues, *keep_owners])
+                retry_prompt = "\n".join([laterality.EDIT, _reference_roles(retry_refs), *issues, *keep_owners,
+                                          *(restrictions or [])])
                 retry_generator, suffix = generator, "side_retry" if redrawn else "retry"
 
             entry: dict[str, Any] = {"from": image.name, "reason": issues, "kept": image.name, "method": method}
@@ -282,6 +287,7 @@ def generate_finals(
 
             entry["to"] = redo.name
             candidate_review = review(redo)
+            entry["counts"] = {f"{subject}:{category}": n for (subject, category), n in candidate_review.counts.items()}
             improved = candidate_review.improves(original_review)
             if method == "mixing_edit":
                 if improved and not localized_issues.intersection(candidate_review.reasons) and vision is not None:

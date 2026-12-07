@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -24,6 +25,10 @@ from src.utils import dataset  # noqa: E402
 from src.shape.vrc_source import shapechange_root  # noqa: E402
 from src.utils.provider import GenerationResult, ProviderError  # noqa: E402
 from src.utils import content_policy  # noqa: E402
+
+# テストから本物の Tripo を呼ばない。run_pipeline を直接呼ぶテストでも、.env の鍵を load_dotenv が読み込まないよう
+# 先に空にしておく（load_dotenv は既にある環境変数を上書きしない。2026-12-07 にローカルの実行で実 API へ届いた）
+os.environ["TRIPO_API_KEY"] = ""
 
 # ガイドラインの禁止事項（生成前の判定など）は tests/test_content_policy.py で確かめる。ここでは上流に宣言が無い版として流す
 content_policy.load = lambda: None
@@ -619,7 +624,8 @@ def test_final_with_a_shape_issue_is_redrawn_once_and_the_better_one_is_kept():
     assert meta["results"] == [{"file": "stage5_final/mode04_NumberTales-57_01_retry_01.png", "status": "ok"}]
     assert meta["stages"]["stage5"]["retries"] == [{
         "from": "mode04_NumberTales-57_01.png", "method": "redraw", "reason": bad["shape_issues"],
-        "kept": "mode04_NumberTales-57_01_retry_01.png", "to": "mode04_NumberTales-57_01_retry_01.png"}]
+        "kept": "mode04_NumberTales-57_01_retry_01.png", "to": "mode04_NumberTales-57_01_retry_01.png",
+        "counts": {}}]
     assert sorted(meta["stages"]["stage5"]["inspection"]) == ["mode04_NumberTales-57_01.png",
                                                               "mode04_NumberTales-57_01_retry_01.png"]
     retry_call = generator.calls[-1]
