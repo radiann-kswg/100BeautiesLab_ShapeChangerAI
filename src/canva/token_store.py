@@ -1,11 +1,12 @@
-"""canva/token_store.py — Canva のトークンを Secret Manager から読み書きする。
+"""canva/token_store.py — Canva のトークンを Secret Manager から読む（このリポジトリは書かない）。
 
 Cloud Run の環境変数のシークレットはインスタンスの起動時に読まれるので、起動したあとで Secret Manager の
 トークンが更新されても、環境変数は古いまま残る。Canva のリフレッシュトークンは 1 回しか使えず、
 更新のたびに新しい値が返るため、古い値で更新すると鎖が切れる。
 
 トークンは GeneratorsAI の GitHub Actions の定期ワークフロー（refresh-canva-token.yml）が Secret Manager で
-更新する（連携は GeneratorsAI と共有。このリポジトリは更新しない）。Cloud Run の中では、使うたびに Secret Manager の最新版を読む（短い時間だけ覚えておく）。
+更新する（連携は GeneratorsAI と共有。このリポジトリは更新しない）。Cloud Run の中では、使うたびに
+Secret Manager の最新版を読む（短い時間だけ覚えておく）。
 手元（Cloud Run の外）では従来どおり環境変数（.env）を使う。
 """
 
@@ -16,7 +17,6 @@ import time
 from typing import Any, Callable
 
 ACCESS = "CANVA_ACCESS_TOKEN"
-REFRESH = "CANVA_REFRESH_TOKEN"
 #: Secret Manager から読んだ値を覚えておく秒数。アクセストークンは約 4 時間、定期更新は 3 時間おき
 CACHE_SECONDS = 300
 
@@ -73,34 +73,3 @@ def secret(name: str, *, fresh: bool = False, client_factory: Callable[[], Any] 
 def access_token(**kwargs: Any) -> str:
     """Canva のアクセストークン。"""
     return secret(ACCESS, **kwargs)
-
-
-def store(values: dict[str, str], *, client_factory: Callable[[], Any] = _client) -> str:
-    """新しいトークンを Secret Manager に足し、1 つ前の版を消す。足せなかったときは理由を返す（足せたら空文字）。
-
-    更新用トークンを先に保存する（こちらを失うと、ブラウザでの取り直しが必要になる）。
-    """
-    try:
-        project = project_id()
-        if not project:
-            return "GCP のプロジェクトが分かりません"
-        client = client_factory()
-        for name in sorted(values, key=lambda name: name != REFRESH):
-            version = client.add_secret_version(request={
-                "parent": f"projects/{project}/secrets/{name}",
-                "payload": {"data": values[name].encode("utf-8")}})
-            _destroy_previous_version(client, version.name)
-            _cache.pop(name, None)
-    except Exception as err:  # noqa: BLE001
-        return type(err).__name__
-    return ""
-
-
-def _destroy_previous_version(client: Any, new_version: str) -> None:
-    """1 つ前の版を消す。入れ替わる前のトークンはもう使えず、版は残っているだけで課金されるため。"""
-    secret_name, _, number = new_version.rpartition("/versions/")
-    if number.isdigit() and int(number) > 1:
-        try:
-            client.destroy_secret_version(request={"name": f"{secret_name}/versions/{int(number) - 1}"})
-        except Exception:  # noqa: BLE001 — 消す権限が無くても、新しい版の保存はできている
-            pass

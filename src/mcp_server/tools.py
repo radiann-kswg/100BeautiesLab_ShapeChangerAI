@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import re
-import threading
 import uuid
 from pathlib import Path
 from typing import Any, Callable
@@ -22,7 +21,6 @@ from . import output_sink
 from .jobs import MANAGER
 
 DRIVE_LABEL_PREFIX = "shapechange_"       # Drive / GCS 上で形状変化の出力だと分かるようにする
-_CANVA_REFRESH_LOCK = threading.Lock()
 _IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 
 
@@ -354,12 +352,11 @@ def _released_roughs(run_dir: Path) -> list[str]:
 
 
 def refresh_canva_token() -> dict[str, Any]:
-    """Canva のアクセストークンを更新し、保存できた場所を返す（トークンの値は返さない）。"""
+    """Secret Manager の最新の Canva のアクセストークンを読み直す（更新はしない。トークンの値は返さない）。"""
     from ..tools import refresh_canva_token as canva_token
 
     try:
-        with _CANVA_REFRESH_LOCK:
-            return canva_token.refresh_and_store()
+        return canva_token.reload_token()
     except canva_token.CanvaTokenError as err:
         return {"status": "error", "message": str(err)}
 

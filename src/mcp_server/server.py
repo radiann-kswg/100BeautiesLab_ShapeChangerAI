@@ -10,7 +10,7 @@
 - shapechange_answer_reference_warning  Stage 2 の観察失敗に対する続行／中止の回答
 - shapechange_list_runs / shapechange_get_run_logs  実行の一覧と記録
 - shapechange_list_gcs_logs / shapechange_get_gcs_image  GCS に残っている画像の一覧と取得
-- shapechange_refresh_canva_token    Canva のアクセストークンの更新
+- shapechange_refresh_canva_token    Canva のアクセストークンの読み直し
 - shapechange_list_modes / shapechange_list_characters  指定できる形状とキャラクター
 
 生成は数分かかるため、生成系のツールはジョブを登録してすぐ job_id を返す。生成系のツールに
@@ -481,10 +481,11 @@ async def shapechange_get_gcs_image(params: GcsImageInput) -> str:
     return json.dumps(result, ensure_ascii=False)
 
 
-@mcp.tool(name="shapechange_refresh_canva_token", annotations={"title": "Canva のアクセストークンを更新", **_WRITE})
+@mcp.tool(name="shapechange_refresh_canva_token", annotations={"title": "Canva のアクセストークンを読み直す", **_READ})
 async def shapechange_refresh_canva_token() -> str:
-    """ShapeChangerAI 用の Canva 連携のアクセストークンを、リフレッシュトークンで更新する。Canva 仕上げが
-    401 で失敗したときに呼ぶ。結果の saved_to が空なら、新しいトークンはサーバーが止まると失われる。"""
+    """Secret Manager の最新の Canva のアクセストークンを読み直す（Canva は呼ばない）。トークンの更新は
+    GeneratorsAI の Actions「Refresh Canva token」だけが行う（連携は GeneratorsAI と共有）。Canva 仕上げが
+    401 で失敗したら、そのワークフローを手動で実行してから呼ぶ。"""
     return _json(await asyncio.to_thread(tools.refresh_canva_token))
 
 

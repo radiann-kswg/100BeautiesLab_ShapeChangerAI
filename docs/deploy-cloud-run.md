@@ -23,7 +23,7 @@ claude.ai の Web やスマホからコネクタとして使うための配置�
 
 コネクタの接続（OAuth の認可）は、合言葉の確認画面（`/consent`）を通す。合言葉は Secret Manager の `MCP_AUTH_PASSPHRASE` で、GeneratorsAI のコネクタと同じものを使う。合言葉が未設定のサーバーは接続をすべて断り、`MCP_ISSUER_URL` が無いサーバーは起動を断る。合言葉は 1 件の接続で 5 回まで、全体で 10 分に 10 回まちがえると、しばらく受け付けない。
 
-合言葉を知っている人は、課金を伴う生成、GCS に残った中間画像の一覧と取得、Canva のトークンの更新を呼べる。利用者ごとの本人確認はしない。合言葉を変えるときは、Secret Manager に新しい版を足して配置し直す。サインインの状態は GCS に残るが（下の「制約」）、保存する名前は合言葉を鍵にしたハッシュなので、合言葉を変えると発行済みのトークンはどれも通らなくなり、全員が再サインインになる。
+合言葉を知っている人は、課金を伴う生成、GCS に残った中間画像の一覧と取得、Canva のトークンの読み直しを呼べる。利用者ごとの本人確認はしない。合言葉を変えるときは、Secret Manager に新しい版を足して配置し直す。サインインの状態は GCS に残るが（下の「制約」）、保存する名前は合言葉を鍵にしたハッシュなので、合言葉を変えると発行済みのトークンはどれも通らなくなり、全員が再サインインになる。
 
 ```sh
 # 合言葉を登録する（初回は create、変えるときは versions add）。値は標準入力で渡し、画面にもコマンドラインにも出さない
@@ -108,7 +108,7 @@ Canva の連携は GeneratorsAI と 1 つを共有する（2026-12-07 User 決�
 
 - リフレッシュトークンは 1 回しか使えず、更新のたびに新しい値が返る。**Secret Manager のトークンを更新するのは GeneratorsAI の定期ワークフロー（`refresh-canva-token.yml`、3 時間おき）だけ**にする。このリポジトリにはワークフローを置かず、GitHub のリポジトリシークレットや別の `.env` にも古い写しを残さない。
 - Cloud Run の環境変数のシークレットは起動時にしか読まれないので、サーバーは Canva を使うたびに Secret Manager の最新版を読み直す（[src/canva/token_store.py](../src/canva/token_store.py)、5 分キャッシュ）。読めないときは起動時の環境変数を使う。
-- `shapechange_refresh_canva_token` は Cloud Run の中では Canva を呼ばず、最新版を読み直すだけ。失効していたら、GeneratorsAI の Actions の「Refresh Canva token」を手動で実行する。
+- `shapechange_refresh_canva_token` は Canva を呼ばず、Cloud Run の中で最新版を読み直すだけ（PC のサーバーでは何もせずに案内を返す）。失効していたら、GeneratorsAI の Actions の「Refresh Canva token」を手動で実行する。
 - 鎖が切れたとき（GeneratorsAI のワークフローが失敗したとき）は、PC で取り直して `python -m src.tools.refresh_canva_token --push-secrets <PROJECT_ID>` で登録し直す（[src/README.md](../src/README.md) の「Canva の連携」）。
 
 ## コネクタの登録

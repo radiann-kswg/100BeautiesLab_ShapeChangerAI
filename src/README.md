@@ -339,7 +339,7 @@ Stage 5 の Canva 仕上げは、GeneratorsAI と同じ 1 つの Canva の連携
 
 - Cloud Run の中では、Canva を使うたびに Secret Manager の最新版を読む（`src/canva/token_store.py`）。コネクタの `shapechange_refresh_canva_token` は Canva を呼ばず、最新版を読み直すだけ。
 - Canva 仕上げが 401 で省かれたとき（理由は `run_meta.json` の Stage 5 の記録に残る）は、GeneratorsAI の Actions の「Refresh Canva token」を手動で実行してから生成し直す。
-- PC で Canva 仕上げを試すときも、`--use-refresh-token` で更新しない（Secret Manager の鎖が切れる）。PC の `.env` のアクセストークンは、Secret Manager の最新版を写して使う。
+- PC で Canva 仕上げを試すときは、Secret Manager の最新の `CANVA_ACCESS_TOKEN` を `.env` に写して使う。ShapeChangerAI のコードは、PC でも Cloud Run でもリフレッシュトークンを使わない（使うと GeneratorsAI の鎖が切れる）。
 
 鎖が切れたとき（GeneratorsAI のワークフローが「Canva が更新を受け付けませんでした」で失敗したとき）だけ、PC で取り直して Secret Manager へ入れ直す。
 
@@ -401,7 +401,7 @@ Claude Desktop などに登録する例（パスは環境に合わせる）:
 | `shapechange_answer_reference_warning` | Stage 2 の観察失敗に対する続行／中止の回答（無回答は 30 分で中止） |
 | `shapechange_list_runs` / `shapechange_get_run_logs` | 実行の一覧と、プロンプト・検査ログ・中間画像（内容の検査を通ったラフだけ） |
 | `shapechange_list_gcs_logs` / `shapechange_get_gcs_image` | GCS に残っている中間画像の一覧（署名付き URL 付き）と、1 件の取得（base64） |
-| `shapechange_refresh_canva_token` | Canva のアクセストークンの更新（上の「Canva の連携」） |
+| `shapechange_refresh_canva_token` | Secret Manager の最新の Canva のアクセストークンを読み直す（更新はしない。上の「Canva の連携」） |
 | `shapechange_list_modes` / `shapechange_list_characters` | 指定できる形状とキャラクター |
 
 生成の 4 ツールは `dry_run: true` を受け付ける。ジョブを登録せず、プロンプト、役割の付いた画像の一覧（渡すステージ付き）、生成しうる画像の枚数の上限をその場で返す。画像の生成は呼ばない（自然文のツールだけは、依頼文の読み取りに OpenAI の API を使う）。
@@ -450,7 +450,7 @@ python -m src.shape.vm_bundle outputs/vm-shape-data
 | `utils/dataset.py` | manifest の読み込み、AI 利用ゲート、キャラクター検索、参照画像の選定 |
 | `utils/content_policy.py` | ガイドラインの禁止事項（`policy.json` の `content_policy`）の作品ごとの引き当て・許可の対象・プロンプトと検査の行・生成前の判定・画像ごとの内容判定 |
 | `gemini/generate.py` / `openai/generate.py` / `openai/vision.py` / `canva/generate.py` | 外部 API の呼び出し |
-| `tools/refresh_canva_token.py` | Canva の連携のトークンの取得・更新と、Secret Manager への登録 |
+| `tools/refresh_canva_token.py` | Canva の連携のトークンの取得（ブラウザで許可）と読み直し、Secret Manager への登録 |
 | `mcp_server/` | MCP サーバー。`tools.py` が中身、`server.py` が MCP への登録。`jobs.py` / `auth.py` / `output_sink.py` は GeneratorsAI から移したもの。`state_store.py` は、サインインの状態とジョブの記録を GCS にも置いて、インスタンスが入れ替わっても残す |
 | `utils/run_log.py` / `utils/paths.py` / `utils/image_io.py` / `utils/provider.py` | 記録・実行フォルダー・画像の保存・共通の型 |
 
@@ -465,7 +465,7 @@ python tests/test_providers.py       # 外部 API の呼び出し方（SDK は�
 python tests/test_mcp_tools.py       # MCP ツールの中身（MCP SDK は不要）
 python tests/test_content_policy.py  # ガイドラインの禁止事項の引き当て・生成前の判定・許可
 python tests/test_content_output_gate.py  # 禁止事項・未検査の画像を清書・Canva・完成画像・MCP のリンクに渡さない、許可の対象と改稿の引き継ぎ
-python tests/test_canva_token.py     # Canva の連携のトークンの取得・更新（Canva と GCP は偽物に差し替え）
+python tests/test_canva_token.py     # Canva の連携のトークンの取得と読み直し（Canva と GCP は偽物に差し替え）
 python tests/test_paths.py           # 実行フォルダーの作成
 ```
 

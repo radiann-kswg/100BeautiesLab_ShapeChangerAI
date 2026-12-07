@@ -110,8 +110,8 @@ def export_via_canva(image: Path, out_dir: Path, title: str) -> list[Path]:
             raise CanvaLimitError(f"Canva の利用制限 (HTTP {err.code})") from err
         if getattr(err, "code", None) == 401:
             raise ProviderError(
-                "Canva のアクセストークンが失効しています。shapechange_refresh_canva_token か "
-                "`python -m src.tools.refresh_canva_token --use-refresh-token` で更新してください。") from err
+                "Canva のアクセストークンが失効しています。GeneratorsAI の Actions「Refresh Canva token」を手動で"
+                "実行してから、shapechange_refresh_canva_token で読み直してください。") from err
         raise ProviderError(f"Canva の処理に失敗しました: {type(err).__name__}: {err}") from err
     if not saved:
         raise ProviderError("Canva の書き出し結果が空でした。")
