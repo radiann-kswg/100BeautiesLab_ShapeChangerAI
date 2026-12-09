@@ -388,6 +388,16 @@ def test_scorpion_tails_and_halo_are_described_and_referenced():
     assert any(ref["role"] == dataset.HALO_ROLE for ref in core)
 
 
+def test_halo_part_sheet_keeps_a_slot_under_the_image_limit():
+    # 全体図だけで上限に届いても、ヘイローの部位図は落とさない（22 のコアフォルダは全体図 4 枚）
+    tread = dataset.find_character(badge="3x11")
+    for form in ("humanoid", "corefolder"):
+        refs = dataset.collect_reference_images(tread, form, max_images=1)
+        assert [ref["role"] for ref in refs] == [dataset.HALO_ROLE]
+        refs = dataset.collect_reference_images(tread, form, max_images=2)
+        assert len(refs) == 2 and refs[-1]["role"] == dataset.HALO_ROLE
+
+
 def test_halo_requires_matching_scope_and_index():
     from tempfile import TemporaryDirectory
     from unittest.mock import patch

@@ -40,6 +40,7 @@ from ..shape import cues as cue_rules
 from ..shape import objects
 from ..shape.modes import appendage_text, is_sheet, limb_text
 from ..utils import content_policy
+from ..utils.dataset import priority_features
 from ..utils.provider import GenerationResult, ProviderError
 from . import laterality
 from .design_reference import Vision, observation_block
@@ -67,29 +68,12 @@ _SUBJECT = "依頼者のオリジナルキャラクター"
 
 def _priority_identity_lines(character: dict[str, Any]) -> list[str]:
     """分節尾・ヘイローの意匠を、検査で取りこぼさないよう重点項目として渡す。"""
-    tails, halos = [], []
-    for raw in character.get("appearance_details") or []:
-        line = str(raw).strip()
-        if not line:
-            continue
-        low = line.lower()
-        tail_like = ("tail" in low or "尾" in line) and (
-            "scorpion" in low or "segmented" in low or "サソリ" in line or "分節" in line
-        )
-        halo_like = "halo" in low or "ヘイロー" in line
-        if tail_like:
-            tails.append(line)
-        if halo_like:
-            halos.append(line)
+    tails, halos = priority_features(character)
     lines: list[str] = []
     if tails:
-        lines.append(
-            "重点特徴（尾）: " + " / ".join(list(dict.fromkeys(tails))[:2])
-        )
+        lines.append("重点特徴（尾）: " + " / ".join(tails))
     if halos:
-        lines.append(
-            "重点特徴（後背装飾）: " + " / ".join(list(dict.fromkeys(halos))[:2])
-        )
+        lines.append("重点特徴（後背装飾）: " + " / ".join(halos))
     return lines
 
 

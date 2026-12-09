@@ -64,21 +64,27 @@ def test_inspection_describes_body_relative_sides_only_when_specified():
 
 def test_scorpion_tail_and_halo_are_promoted_as_priority_features():
     character = {
+        # 判定は TailsUnit 由来の節数と #Element_Halo の行（_HALO_NOTE 付き）だけで行う。語句では拾わない
         "appearance_details": [
             "Tail / Motif: three scorpion-type segmented tails gathered as if braided together",
-            "Back / Halo: halo featuring heart shapes, a three-color motif, and six bands",
+            "Back / Halo: halo featuring heart shapes, a three-color motif, and six bands; "
+            + dataset._HALO_NOTE,
+            "Back / Motif: a halo-like glowing ring",
         ],
-        "tails": [],
+        "tails": ["Scorpion-type segmented tail: 3 tails in total, 3 segments per tail (Braided)"],
         "palette": [],
         "immutable_constraints": [],
     }
     keep = "\n".join(prompt_builder._keep_block(character))
-    assert "優先して残す尾の意匠" in keep and "segmented tails" in keep
+    assert "優先して残す尾の意匠: Scorpion-type segmented tail: 3 tails in total, 3 segments" in keep
     assert "優先して残す後背装飾" in keep and "heart shapes" in keep
+    assert "glowing ring" not in keep.split("優先して残す後背装飾")[1].split("\n")[0]
 
     identity = "\n".join(correction_generator._identity_lines(character))
-    assert "重点特徴（尾）" in identity and "segmented tails" in identity
+    assert "重点特徴（尾）: Scorpion-type segmented tail" in identity
     assert "重点特徴（後背装飾）" in identity and "heart shapes" in identity
+    # 生成側と検査側は同じ行を重点にする
+    assert dataset.priority_features(character)[1] == [character["appearance_details"][1]]
 
 
 def test_corefolder_prompt_uses_corefolder_references_and_no_humanoid_outfit():

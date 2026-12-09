@@ -13,6 +13,7 @@ from ..shape import cues as cue_rules
 from ..shape import objects
 from ..shape.modes import appendage_text, is_sheet, limb_text
 from ..utils import content_policy
+from ..utils.dataset import priority_features
 
 LAYOUTS = ("single", "sequence", "five-view")
 
@@ -85,29 +86,16 @@ def _character_block(character: dict[str, Any]) -> list[str]:
 
 def _priority_feature_lines(character: dict[str, Any]) -> list[str]:
     """後続個体に多い分節尾・ヘイローの意匠を、保持必須の行として目立たせる。"""
-    tails, halos = [], []
-    for raw in character.get("appearance_details") or []:
-        line = str(raw).strip()
-        if not line:
-            continue
-        low = line.lower()
-        tail_like = ("tail" in low or "尾" in line) and (
-            "scorpion" in low or "segmented" in low or "サソリ" in line or "分節" in line
-        )
-        halo_like = "halo" in low or "ヘイロー" in line
-        if tail_like:
-            tails.append(line)
-        if halo_like:
-            halos.append(line)
+    tails, halos = priority_features(character)
     lines: list[str] = []
     if tails:
-        detail = " / ".join(_unique(tails)[:2])
+        detail = " / ".join(tails)
         lines += [
             f"- 優先して残す尾の意匠: {detail}。個体の節構造・束ね方・先端の形を保つ。",
             f"- Priority tail motif: {detail}. Preserve the character's segment structure, grouping and tip shape.",
         ]
     if halos:
-        detail = " / ".join(_unique(halos)[:2])
+        detail = " / ".join(halos)
         lines += [
             f"- 優先して残す後背装飾: {detail}。部位の形・構成と前後の位置関係を保つ。",
             f"- Priority halo motif: {detail}. Preserve the documented shapes, components and placement in depth.",

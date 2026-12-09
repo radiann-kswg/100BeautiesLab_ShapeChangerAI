@@ -486,6 +486,14 @@ def _appearance_lines(data: dict[str, Any], form: str | None,
     return lines
 
 
+def priority_features(character: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """生成と検査で重点にする尾とヘイローの行。節数のある TailsUnit と #Element_Halo の行だけを選ぶ（#78）。"""
+    tails = [line for line in character.get("tails") or [] if "segments per tail" in line]
+    halos = [line for line in character.get("appearance_details") or []
+             if _HALO_NOTE in line and not line.startswith("[別状態")]
+    return list(dict.fromkeys(tails))[:2], list(dict.fromkeys(halos))[:2]
+
+
 def _appearance_tail_count(data: dict[str, Any], form: str | None,
                            drawn: tuple[str, ...] = _DEFAULT_STATES) -> int:
     """尾の項目に書かれた本数の合計。TailsUnit は NumberTales だけが持ち、他作品は本数をここに書く。"""
@@ -782,7 +790,8 @@ def collect_reference_images(
             candidates = [rel for rel in candidates if rel != concept]
     else:  # コアフォルダ形態は尾の見え方が部位図と異なる
         candidates += _category_paths((record.get("images") or {}).get("tails_unit"))
-    candidates += _halo_part_paths(record, form, state)
+    halo_parts = _halo_part_paths(record, form, state)
+    candidates += halo_parts
     candidates.append(common.get("catalog"))
     state_rels = _hint_reference_images(record, state) if state else []
     candidates = state_rels + candidates    # 選んだ状態の姿を描いた画像を先に渡す
@@ -803,6 +812,8 @@ def collect_reference_images(
     seen: set[Path] = set()
     refs: list[dict[str, Any]] = []
     group: list[dict[str, Any]] = []
+    # ヘイローの部位図は全体図より後ろに並ぶので、枚数の上限で落ちないよう枠を残す（22 のコアフォルダは全体図だけで 4 枚）
+    pending_halo = {rel for rel in halo_parts if (creations_db_root() / rel).is_file()}
     for rel in candidates:
         if not isinstance(rel, str) or not rel:
             continue
@@ -821,6 +832,10 @@ def collect_reference_images(
         elif form == "corefolder":
             role = concept_role if role == "公式設定画" and concept_role else (
                 "公式イラスト（コアフォルダの姿。変形前の姿）" if role == _DEFAULT_REFERENCE_ROLE else role)
+        if rel in pending_halo:
+            pending_halo.discard(rel)
+        elif len(refs) >= max_images - len(pending_halo):
+            continue
         refs.append({"path": path, "rel": rel, "role": role, "official": True})
         if len(refs) >= max_images:
             break
