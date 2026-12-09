@@ -373,3 +373,21 @@ if __name__ == "__main__":
     from _runner import run_module_tests
 
     run_module_tests(globals())
+
+
+def test_scorpion_tails_and_halo_are_described_and_referenced():
+    # #78: サソリ型の分節尾が狐の尾に、ヘイローがただの光る輪に寄る。形の作り・節の数・部位図を渡す
+    for badge, segments in (("22", 11), ("3x11", 11), ("333", 3)):
+        summary = dataset.summarize_character(dataset.find_character(badge=badge))
+        tail = summary["tails"][0]
+        assert tail.startswith("Scorpion") and f"{segments} segments per tail" in tail and "not a fluffy fox tail" in tail
+        halo = [line for line in summary["appearance_details"] if "Halo" in line]
+        assert halo and all("plain glowing ring" in line for line in halo)
+    trinitia = dataset.find_character(badge=333)
+    assert "Braided" in dataset.summarize_character(trinitia)["tails"][0]
+    refs = dataset.collect_reference_images(trinitia, "humanoid")
+    halo_refs = [ref for ref in refs if "/attr/halo/" in ref["rel"]]
+    assert [ref["role"] for ref in halo_refs] == [dataset.HALO_ROLE]
+    assert all("NTS-333" in ref["rel"] for ref in refs)           # 本人の部位図だけ
+    # コアフォルダの姿には、人型の部位図を渡さない
+    assert not any("/attr/" in ref["rel"] for ref in dataset.collect_reference_images(trinitia, "corefolder"))

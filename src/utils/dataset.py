@@ -453,6 +453,11 @@ def _attr_text(attr: dict[str, Any]) -> str:
     return f"{value} ({about})" if value and about else str(value or about or "")
 
 
+# ヘイローは光る輪として描かれやすい（#78）。形と模様は部位図に合わせる。
+_HALO_NOTE = ("the halo floats detached behind the head/back; keep the exact shape, parts and pattern described "
+              "here and in the official part sheet; do not simplify it into a plain glowing ring")
+
+
 def _appearance_lines(data: dict[str, Any], form: str | None,
                       drawn: tuple[str, ...] = _DEFAULT_STATES) -> list[str]:
     lines: list[str] = []
@@ -471,6 +476,8 @@ def _appearance_lines(data: dict[str, Any], form: str | None,
             side = f"character's {side}"
         head = " / ".join(part for part in (where, side, _tail(entry.get("DesignElement"))) if part)
         note = entry.get("Note_EN") or entry.get("Note_JP")
+        if entry.get("DesignElement") == "#Element_Halo":
+            attrs.append(_HALO_NOTE)
         line = f"{head}: {'; '.join(attrs)}" + (f" ({note})" if note else "")
         if not _drawn_by_default(state, form, drawn):
             # 設定画には別状態も描かれている。捨てると観察・検査が通常の姿の特徴と取り違える。
@@ -493,6 +500,14 @@ def _appearance_tail_count(data: dict[str, Any], form: str | None,
     )
 
 
+# 狐の尾が多い作品で、名前だけでは狐のふさふさの尾に寄せて描かれる形（#78。22・3x11・333 のサソリ型の分節尾）。
+# 形の一般的な作りだけを書く。色や本数などの個体の設定は DB の値と補足に任せる。
+_TAIL_SHAPE_NOTES = {
+    "Scorpion": ("scorpion-type segmented tail: a chain of hard, rigid articulated segments (no fur), rising from "
+                 "the lower back and arching like a scorpion's tail; not a fluffy fox tail"),
+}
+
+
 def _tail_lines(data: dict[str, Any]) -> list[str]:
     lines: list[str] = []
     for unit in data.get("TailsUnit") or []:
@@ -506,7 +521,11 @@ def _tail_lines(data: dict[str, Any]) -> list[str]:
             if isinstance(b, dict)
         ]
         text = f"{shape}: {count} tails in total" if count is not None else shape
-        lines.append(text + (f" ({'; '.join(branches)})" if branches else ""))
+        if isinstance(unit.get("Segment"), int):
+            text += f", {unit['Segment']} segments per tail"
+        extras = [part for part in (_TAIL_SHAPE_NOTES.get(shape), unit.get("Note_EN") or unit.get("Note_JP"),
+                                    *branches) if part]
+        lines.append(text + (f" ({'; '.join(extras)})" if extras else ""))
     return lines
 
 
@@ -601,10 +620,14 @@ def summarize_character(record: dict[str, Any], form: str | None = None, *,
 # 不自然になることがあり、向きを書けば改善するかを本番で確かめる（User の見立て）。
 TAILS_UNIT_ROLE = "公式部位図（尾の構造。キャラクターを背面から見た向きの図で、画面の右が本人の右）"
 
+# ヘイローの部位図（attr/halo）。manifest の画像一覧には無く、本人の AppearanceDetail の img_PNGName が指す（#78）。
+HALO_ROLE = "公式部位図（ヘイローの形と模様。頭の後ろに浮かぶ）"
+
 # CreationsDB の画像フォルダー名 → 参照画像の役割ラベル。該当なしは公式イラスト。
 _REFERENCE_ROLES = {
     "concept": "公式設定画",
     "tailsUnit": TAILS_UNIT_ROLE,
+    "halo": HALO_ROLE,
     "catalog": "公式キャラクターデザイン表",
 }
 _DEFAULT_REFERENCE_ROLE = "公式イラスト（変形前の姿）"
@@ -696,6 +719,21 @@ def _hint_reference_images(record: dict[str, Any], key: str) -> list[str]:
     return [rel for rel in rels if rel in owned]
 
 
+def _part_sheet_paths(record: dict[str, Any], folders: tuple[str, ...]) -> list[str]:
+    """本人の AppearanceDetail・TailsUnit が名指しする部位図（``attr/<folder>/<名前>.png``）の相対パス。
+
+    探すのは、レコードの画像と同じ DB の ``attr/`` だけ。名前で指された本人の部位図に限るので、
+    別のキャラクターの画像は入らない。
+    """
+    data = record.get("data") or {}
+    names = {str(entry.get(key)) for entry in [*(data.get("AppearanceDetail") or []), *(data.get("TailsUnit") or [])]
+             if isinstance(entry, dict) for key in ("img_PNGName", "TailsUnit_PNGName") if entry.get(key)}
+    roots = {"/".join(parts[:4]) for rel in _image_paths(record.get("images"))
+             if len(parts := rel.split("/")) > 4 and parts[2] == "Images"}   # data/Works_X/Images/DB_Y
+    return [f"{root}/attr/{folder}/{name}.png" for root in sorted(roots) for folder in folders for name in sorted(names)
+            if (creations_db_root() / f"{root}/attr/{folder}/{name}.png").is_file()]
+
+
 def collect_reference_images(
     record: dict[str, Any], form: str | None, max_images: int = 4, state: str = ""
 ) -> list[dict[str, Any]]:
@@ -732,6 +770,7 @@ def collect_reference_images(
             candidates = [rel for rel in candidates if rel != concept]
     else:  # コアフォルダ形態は尾の見え方が部位図と異なる
         candidates += _category_paths((record.get("images") or {}).get("tails_unit"))
+        candidates += _part_sheet_paths(record, ("halo", "tailsUnit"))
     candidates.append(common.get("catalog"))
     state_rels = _hint_reference_images(record, state) if state else []
     candidates = state_rels + candidates    # 選んだ状態の姿を描いた画像を先に渡す
