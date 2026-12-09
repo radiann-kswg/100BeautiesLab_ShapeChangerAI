@@ -103,14 +103,14 @@ def _priority_feature_lines(character: dict[str, Any]) -> list[str]:
     if tails:
         detail = " / ".join(_unique(tails)[:2])
         lines += [
-            f"- 優先して残す尾の意匠: {detail}。サソリ型の節構造・房ごとのまとまり・先端の向きを崩さない。",
-            f"- Priority tail motif: {detail}. Keep the scorpion-like segmented structure, grouped branches and tip direction.",
+            f"- 優先して残す尾の意匠: {detail}。個体の節構造・束ね方・先端の形を保つ。",
+            f"- Priority tail motif: {detail}. Preserve the character's segment structure, grouping and tip shape.",
         ]
     if halos:
         detail = " / ".join(_unique(halos)[:2])
         lines += [
-            f"- 優先して残す後背装飾: {detail}。輪・帯・内側の図形と位置関係を崩さない。",
-            f"- Priority halo motif: {detail}. Keep the ring/bands/inner shapes and their relative placement.",
+            f"- 優先して残す後背装飾: {detail}。部位の形・構成と前後の位置関係を保つ。",
+            f"- Priority halo motif: {detail}. Preserve the documented shapes, components and placement in depth.",
         ]
     return lines
 

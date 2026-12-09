@@ -453,6 +453,11 @@ def _attr_text(attr: dict[str, Any]) -> str:
     return f"{value} ({about})" if value and about else str(value or about or "")
 
 
+# ヘイローは光る輪として描かれやすい（#78）。形と模様は部位図に合わせる。
+_HALO_NOTE = ("keep the halo's documented shape, parts, pattern and position relative to the character; "
+              "use its official part sheet when available")
+
+
 def _appearance_lines(data: dict[str, Any], form: str | None,
                       drawn: tuple[str, ...] = _DEFAULT_STATES) -> list[str]:
     lines: list[str] = []
@@ -471,6 +476,8 @@ def _appearance_lines(data: dict[str, Any], form: str | None,
             side = f"character's {side}"
         head = " / ".join(part for part in (where, side, _tail(entry.get("DesignElement"))) if part)
         note = entry.get("Note_EN") or entry.get("Note_JP")
+        if entry.get("DesignElement") == "#Element_Halo":
+            attrs.append(_HALO_NOTE)
         line = f"{head}: {'; '.join(attrs)}" + (f" ({note})" if note else "")
         if not _drawn_by_default(state, form, drawn):
             # 設定画には別状態も描かれている。捨てると観察・検査が通常の姿の特徴と取り違える。
@@ -505,8 +512,13 @@ def _tail_lines(data: dict[str, Any]) -> list[str]:
             for b in unit.get("Branches") or []
             if isinstance(b, dict)
         ]
+        if shape == "Scorpion":
+            shape = "Scorpion-type segmented tail"
         text = f"{shape}: {count} tails in total" if count is not None else shape
-        lines.append(text + (f" ({'; '.join(branches)})" if branches else ""))
+        if type(unit.get("Segment")) is int:
+            text += f", {unit['Segment']} segments per tail"
+        extras = [part for part in (unit.get("Note_EN") or unit.get("Note_JP"), *branches) if part]
+        lines.append(text + (f" ({'; '.join(extras)})" if extras else ""))
     return lines
 
 
@@ -601,10 +613,14 @@ def summarize_character(record: dict[str, Any], form: str | None = None, *,
 # 不自然になることがあり、向きを書けば改善するかを本番で確かめる（User の見立て）。
 TAILS_UNIT_ROLE = "公式部位図（尾の構造。キャラクターを背面から見た向きの図で、画面の右が本人の右）"
 
+# ヘイローの部位図（attr/halo）。manifest の画像一覧には無く、本人の AppearanceDetail の img_PNGName が指す（#78）。
+HALO_ROLE = "公式部位図（ヘイローの形・模様・前後の位置関係）"
+
 # CreationsDB の画像フォルダー名 → 参照画像の役割ラベル。該当なしは公式イラスト。
 _REFERENCE_ROLES = {
     "concept": "公式設定画",
     "tailsUnit": TAILS_UNIT_ROLE,
+    "halo": HALO_ROLE,
     "catalog": "公式キャラクターデザイン表",
 }
 _DEFAULT_REFERENCE_ROLE = "公式イラスト（変形前の姿）"
@@ -696,12 +712,46 @@ def _hint_reference_images(record: dict[str, Any], key: str) -> list[str]:
     return [rel for rel in rels if rel in owned]
 
 
+@functools.lru_cache(maxsize=4)
+def _indexed_work_images(index: Path, mtime: int, work_key: str) -> tuple[str, ...]:
+    """対象作品について配布側が許可した実画像パスを返す。"""
+    try:
+        work = json.loads(index.read_text(encoding="utf-8"))["works"][work_key]
+        return tuple(entry["path"] for entry in work["images"]
+                     if isinstance(entry, dict) and isinstance(entry.get("path"), str))
+    except (OSError, ValueError, TypeError, KeyError):
+        return ()
+
+
+def _halo_part_paths(record: dict[str, Any], form: str | None, state: str) -> list[str]:
+    """本人の有効なヘイロー宣言を、同一作品・DBの許可済み索引と照合する。"""
+    names = {
+        name.casefold().removesuffix(".png")
+        for entry in (record.get("data") or {}).get("AppearanceDetail") or []
+        if isinstance(entry, dict) and entry.get("DesignElement") == "#Element_Halo"
+        and _drawn_by_default(entry.get("Formation"), form, (*_DEFAULT_STATES, state))
+        and isinstance((name := entry.get("img_PNGName")), str) and name
+    }
+    work_key = record.get("work_key") or ""
+    db = (record.get("db_key") or "").removeprefix("#")
+    if not names or not work_key or not db or (record.get("ai_training") or {}).get("discouraged"):
+        return []
+    index = manifest_path().with_name("image-index.json")
+    try:
+        allowed = _indexed_work_images(index, index.stat().st_mtime_ns, work_key)
+    except OSError:
+        return []
+    prefix = f"data/{work_key.removeprefix('#')}/Images/{db}/attr/halo/"
+    return [rel for rel in allowed
+            if rel.startswith(prefix) and Path(rel).stem.casefold() in names]
+
+
 def collect_reference_images(
     record: dict[str, Any], form: str | None, max_images: int = 4, state: str = ""
 ) -> list[dict[str, Any]]:
     """対象キャラクター本人の公式画像を ``[{"path", "rel", "role"}]`` で返す。
 
-    上流が選んだ ``preferred_reference_images`` と尾の部位図だけを使う。別キャラクターの
+    上流が選んだ ``preferred_reference_images`` と、許可済みの尾・ヘイローの部位図を使う。別キャラクターの
     差分（concept_variants）や寄稿イラストは選ばない。CreationsDB の ``data/`` 配下に
     実在するファイルに限る。AI 利用が許可されていないレコードには空を返す。
 
@@ -732,6 +782,7 @@ def collect_reference_images(
             candidates = [rel for rel in candidates if rel != concept]
     else:  # コアフォルダ形態は尾の見え方が部位図と異なる
         candidates += _category_paths((record.get("images") or {}).get("tails_unit"))
+    candidates += _halo_part_paths(record, form, state)
     candidates.append(common.get("catalog"))
     state_rels = _hint_reference_images(record, state) if state else []
     candidates = state_rels + candidates    # 選んだ状態の姿を描いた画像を先に渡す
