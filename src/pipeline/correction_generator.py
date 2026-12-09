@@ -65,8 +65,37 @@ _LAYOUT_NOTE = {
 _SUBJECT = "依頼者のオリジナルキャラクター"
 
 
+def _priority_identity_lines(character: dict[str, Any]) -> list[str]:
+    """分節尾・ヘイローの意匠を、検査で取りこぼさないよう重点項目として渡す。"""
+    tails, halos = [], []
+    for raw in character.get("appearance_details") or []:
+        line = str(raw).strip()
+        if not line:
+            continue
+        low = line.lower()
+        tail_like = ("tail" in low or "尾" in line) and (
+            "scorpion" in low or "segmented" in low or "サソリ" in line or "分節" in line
+        )
+        halo_like = "halo" in low or "ヘイロー" in line
+        if tail_like:
+            tails.append(line)
+        if halo_like:
+            halos.append(line)
+    lines: list[str] = []
+    if tails:
+        lines.append(
+            "重点特徴（尾）: " + " / ".join(list(dict.fromkeys(tails))[:2])
+        )
+    if halos:
+        lines.append(
+            "重点特徴（後背装飾）: " + " / ".join(list(dict.fromkeys(halos))[:2])
+        )
+    return lines
+
+
 def _identity_lines(character: dict[str, Any]) -> list[str]:
-    identity = [f"- {line}" for line in character["appearance_details"]]
+    identity = [f"- {line}" for line in _priority_identity_lines(character)]
+    identity += [f"- {line}" for line in character["appearance_details"]]
     identity += [f"- 尾の構造: {line}" for line in character["tails"]]
     if character["palette"]:
         identity.append(f"- 配色: {' / '.join(character['palette'])}")

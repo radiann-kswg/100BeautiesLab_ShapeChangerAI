@@ -83,6 +83,38 @@ def _character_block(character: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _priority_feature_lines(character: dict[str, Any]) -> list[str]:
+    """後続個体に多い分節尾・ヘイローの意匠を、保持必須の行として目立たせる。"""
+    tails, halos = [], []
+    for raw in character.get("appearance_details") or []:
+        line = str(raw).strip()
+        if not line:
+            continue
+        low = line.lower()
+        tail_like = ("tail" in low or "尾" in line) and (
+            "scorpion" in low or "segmented" in low or "サソリ" in line or "分節" in line
+        )
+        halo_like = "halo" in low or "ヘイロー" in line
+        if tail_like:
+            tails.append(line)
+        if halo_like:
+            halos.append(line)
+    lines: list[str] = []
+    if tails:
+        detail = " / ".join(_unique(tails)[:2])
+        lines += [
+            f"- 優先して残す尾の意匠: {detail}。サソリ型の節構造・房ごとのまとまり・先端の向きを崩さない。",
+            f"- Priority tail motif: {detail}. Keep the scorpion-like segmented structure, grouped branches and tip direction.",
+        ]
+    if halos:
+        detail = " / ".join(_unique(halos)[:2])
+        lines += [
+            f"- 優先して残す後背装飾: {detail}。輪・帯・内側の図形と位置関係を崩さない。",
+            f"- Priority halo motif: {detail}. Keep the ring/bands/inner shapes and their relative placement.",
+        ]
+    return lines
+
+
 def state_lines(character: dict[str, Any]) -> list[str]:
     """状態と衣装の指定を、生成と検査の両方に渡す文にする。指定が無ければ空。
 
@@ -205,6 +237,7 @@ def _keep_block(character: dict[str, Any], spec: dict[str, Any] | None = None) -
             lines.append("- 顔立ちと瞳の色を変えない。")
         lines += [
             "- 耳の種類、尾の種類と本数を変えず、数えられる形で残す。",
+            *_priority_feature_lines(character),
             "Carry the hair, skin and outfit colours and patterns over to the object's surface without shifting"
             f" their hues. {number_en} Draw each marking once. Keep the ear type, tail type and exact tail count"
             " countable.",
@@ -217,6 +250,7 @@ def _keep_block(character: dict[str, Any], spec: dict[str, Any] | None = None) -
         "- 髪の色と髪型の特徴、瞳の色、顔立ち、"
         + ("コアフォルダの体の配色と模様を変えない。服は描き足さない。" if corefolder else "衣装の色と柄を変えない。"),
         "- 耳の種類、尾の種類と本数を変えず、数えられる形で残す。",
+        *_priority_feature_lines(character),
         number_ja,
         "- 同じ記号の重複は禁止するが、対象は各姿・各方向図の1体の内部に限る。別の姿・方向図には必要に応じて同じ記号を描く。",
         "Keep the hair colour, eye colour, facial features, "

@@ -62,6 +62,25 @@ def test_inspection_describes_body_relative_sides_only_when_specified():
     assert "本人の右側" not in "\n".join(correction_generator._identity_lines(character))
 
 
+def test_scorpion_tail_and_halo_are_promoted_as_priority_features():
+    character = {
+        "appearance_details": [
+            "Tail / Motif: three scorpion-type segmented tails gathered as if braided together",
+            "Back / Halo: halo featuring heart shapes, a three-color motif, and six bands",
+        ],
+        "tails": [],
+        "palette": [],
+        "immutable_constraints": [],
+    }
+    keep = "\n".join(prompt_builder._keep_block(character))
+    assert "優先して残す尾の意匠" in keep and "segmented tails" in keep
+    assert "優先して残す後背装飾" in keep and "heart shapes" in keep
+
+    identity = "\n".join(correction_generator._identity_lines(character))
+    assert "重点特徴（尾）" in identity and "segmented tails" in identity
+    assert "重点特徴（後背装飾）" in identity and "heart shapes" in identity
+
+
 def test_corefolder_prompt_uses_corefolder_references_and_no_humanoid_outfit():
     # 2026-11-25 の 42・58 は、コアフォルダから変形させても箱が人型の服を着た（設定画と衣装の色に引っ張られた）
     _, out, _ = _run(["--badge", "58", "--form", "corefolder", "--mode", "0", "--dry-run"])
