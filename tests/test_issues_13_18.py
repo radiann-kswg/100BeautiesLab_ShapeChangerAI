@@ -90,9 +90,7 @@ def test_tail_tips_are_listed_with_positions_and_the_layout_reaches_prompt_and_i
                                  "右上に 1 本、右の壁際に 2 本」のとおりにし、6 本すべての先端が見えるように描く"]
     prompts = []
     correction_generator.measure(Path("draft.png"), lambda prompt, _: prompts.append(prompt) or {})
-    # 数え上げは VisionReview の計測文を使う。f4070bd（PR #4）の文は髪・リボン・衣装飾りを除くが、
-    # 旧版にあった「物の房飾り」の除外は書かれていない（物品化の房飾りを尾に数えうる。PR 本文の既知の弱点）
-    assert "髪、リボン、衣装飾りを末端に数えない" in prompts[0]
+    assert "物の房飾りを末端に数えない" in prompts[0]
 
     preview = _preview(["--badge", "26", "--object", "ベッド", "--tail-layout", "左に 3 本、右上に 1 本、右の壁際に 2 本"])
     prompt = preview["subjects"][0]["prompt"]

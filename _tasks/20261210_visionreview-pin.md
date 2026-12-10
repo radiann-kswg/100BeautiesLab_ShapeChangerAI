@@ -12,3 +12,7 @@
 - テスト: 課金 API キー（TRIPO・OPENAI・GEMINI・GOOGLE・ANTHROPIC）と CANVA_* を空にし、OpenAI・Gemini・Anthropic・Tripo・Canva への名前解決を止めて記録する sitecustomize を入れて `python -m pytest tests -q` → 225 passed、記録 0 件。デプロイと同じ 1 ファイルずつのスクリプト実行（`OUTPUT_SINK=local`、18 ファイル）も全件成功。旧 SHA (f897a76) では同じ環境で 225 passed
 - VisionReview はローカル clone からインストール（archive の URL は 403）
 - 残り: 作業I（実画像での目視の補い）。333 の髪の編み束を尾として多く数える、フジの公式画で途中の節の誤りが残る
+
+## VisionReview #5 の反映
+
+固定先を VisionReview main の 3ca40d094b9686d7c07344ec79588ecef353b8e0 に更新。テスト済みのPR #5先頭 54be145 と内容が一致する。計測文に、物の房飾りを除外し、該当項目が無い場合は空配列で返す指示が復元された。物品化の回帰テストも房飾りの除外を確認する。
