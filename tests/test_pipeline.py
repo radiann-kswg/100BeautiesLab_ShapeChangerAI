@@ -284,6 +284,11 @@ class _FakeGenerator:
         return GenerationResult(files=files, model="fake-model", api_mode="fake")
 
 
+def _is_count(images) -> bool:
+    """VisionReview の数え上げ（beauty_review.measure）の呼び出しか。計測文は版ごとに変わるので、画像のラベルで見分ける。"""
+    return [label for label, _ in images] == ["数える対象の画像"]
+
+
 def _fake_vision(inspections, observation=None):
     """Stage 2 の観察と、Stage 4 の検査（ラフの順に ``inspections`` を返す）を演じる。"""
     queue = list(inspections)
@@ -296,7 +301,7 @@ def _fake_vision(inspections, observation=None):
             return {"candidates": [{"index": i, "score": vision.style_score, "differences": []} for i in range(1, count + 1)]}
         seen.append({"text": text, "labels": [label for label, _ in images]})
         if any(mark in Path(images[0][1]).name for mark in ("_corrected_", "_regen_")):   # 直したラフの再検査
-            if "見えているとおりに数えて" in text:
+            if _is_count(images):
                 return dict(_COUNTED)
             outcome = vision.recheck.pop(0) if isinstance(vision.recheck, list) else vision.recheck
             if isinstance(outcome, Exception):
@@ -311,7 +316,7 @@ def _fake_vision(inspections, observation=None):
                 {"position": "画面左", "visible_number": "25", "tail_tips": [{"position": "左下"}]},
                 {"position": "画面右", "visible_number": "52", "tail_tips": []},
             ]}
-        if "見えているとおりに数えて" in text:      # 設定を知らせない計数。判定の直後に、同じラフについて呼ばれる
+        if _is_count(images):      # 設定を知らせない計数。判定の直後に、同じラフについて呼ばれる
             measured = vision.measurements.pop(0) if vision.measurements else dict(_COUNTED)
             if isinstance(measured, Exception):
                 raise measured
@@ -713,7 +718,7 @@ def test_counted_measurements_are_checked_against_the_settings_in_code():
     assert log[0]["missing"] == [] and "先端が見えているのは 5 本（" in log[0]["tail_counts"][0]
     assert any("2 体描かれている" in item for item in log[1]["composition_issues"])
     # 数える呼び出しには設定（本数）を渡さない
-    blind = next(call for call in vision.seen if "見えているとおりに数えて" in call["text"])
+    blind = next(call for call in vision.seen if call["labels"] == ["数える対象の画像"])
     assert "7" not in blind["text"] and blind["labels"] == ["数える対象の画像"]
 
 

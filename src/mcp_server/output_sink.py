@@ -515,8 +515,21 @@ def _run_logs(root: Path) -> list[str]:
                   if path.is_file() and path.suffix.lower() in _LOG_SUFFIXES and path.name != "run_meta.json")
 
 
+def _released_stage5(meta: dict[str, Any], results: list[str]) -> list[str]:
+    """内容判定を通った Stage 5 の清書（Canva に渡した元の JPEG・採らなかったやり直しを含む）を返す。
+
+    Canva の書き出しがあると ``results`` は書き出しだけになり、元の清書とやり直しはインスタンスの入れ替わりで
+    消えていた（比較や計測に使えなくなる）。禁止事項が残った・判定の無い画像は置かない（#62）。
+    """
+    from ..utils import content_policy
+
+    return [rel for rel, judged in (meta.get("content_review") or {}).items()
+            if rel.startswith("stage5_final/") and rel not in results
+            and Path(rel).suffix.lower() in _IMAGE_EXTS and content_policy.releasable(judged)]
+
+
 def store_run(run_dir: str) -> dict[str, Any]:
-    """実行の完成画像・文字の記録・``run_meta.json`` を GCS に置く（サーバーが止まったあとも改稿の起点にし、記録を読めるように）。
+    """実行の完成画像・内容判定を通った清書・文字の記録・``run_meta.json`` を GCS に置く（サーバーが止まったあとも改稿の起点にし、記録を読めるように）。
 
     Returns ``{"stored": [object_key, ...], "note": 置けなかった理由}``。GCS を使わない設定では何もしない。
     """
@@ -528,9 +541,10 @@ def store_run(run_dir: str) -> dict[str, Any]:
         return out
     try:
         bucket = _bucket()
-        results = json.loads(meta_file.read_text(encoding="utf-8")).get("results") or []
+        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        results = [item["file"] for item in meta.get("results") or []]
         # run_meta.json は最後に置く（途中で止まった保存を「実行あり」と見せない）
-        for rel in [*(item["file"] for item in results), *_run_logs(root), "run_meta.json"]:
+        for rel in [*results, *_released_stage5(meta, results), *_run_logs(root), "run_meta.json"]:
             if (root / rel).is_file():
                 key = _run_prefix(root.name) + PurePosixPath(rel).as_posix()
                 bucket.blob(key).upload_from_filename(str(root / rel))
