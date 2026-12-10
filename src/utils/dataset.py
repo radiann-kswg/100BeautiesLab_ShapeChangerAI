@@ -767,7 +767,7 @@ def collect_reference_images(
     写っているかを伝える手段が無く、別のキャラクターの髪や配色が混ざるため）。それしか無いときは、
     役割にその旨を書いて渡す。
     """
-    if not generation_gate(record)["allowed"]:
+    if max_images <= 0 or not generation_gate(record)["allowed"]:
         return []
     preferred = record.get("preferred_reference_images") or {}
     common = preferred.get("common") or {}
@@ -812,8 +812,6 @@ def collect_reference_images(
     seen: set[Path] = set()
     refs: list[dict[str, Any]] = []
     group: list[dict[str, Any]] = []
-    # ヘイローの部位図は全体図より後ろに並ぶので、枚数の上限で落ちないよう枠を残す（22 のコアフォルダは全体図だけで 4 枚）
-    pending_halo = {rel for rel in halo_parts if (creations_db_root() / rel).is_file()}
     for rel in candidates:
         if not isinstance(rel, str) or not rel:
             continue
@@ -832,11 +830,17 @@ def collect_reference_images(
         elif form == "corefolder":
             role = concept_role if role == "公式設定画" and concept_role else (
                 "公式イラスト（コアフォルダの姿。変形前の姿）" if role == _DEFAULT_REFERENCE_ROLE else role)
-        if rel in pending_halo:
-            pending_halo.discard(rel)
-        elif len(refs) >= max_images - len(pending_halo):
-            continue
         refs.append({"path": path, "rel": rel, "role": role, "official": True})
-        if len(refs) >= max_images:
+
+    # 状態・実ファイル・重複の確認後に残ったヘイロー部位図だけ、上限に収まるよう枠を残す。
+    pending_halo = set(halo_parts).intersection(ref["rel"] for ref in refs)
+    selected = []
+    for ref in refs:
+        if ref["rel"] in pending_halo:
+            pending_halo.remove(ref["rel"])
+        elif len(selected) >= max_images - len(pending_halo):
+            continue
+        selected.append(ref)
+        if len(selected) == max_images:
             break
-    return refs or group[:max_images]
+    return selected or group[:max_images]

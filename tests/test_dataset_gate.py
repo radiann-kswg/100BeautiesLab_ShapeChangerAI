@@ -398,6 +398,43 @@ def test_halo_part_sheet_keeps_a_slot_under_the_image_limit():
         assert len(refs) == 2 and refs[-1]["role"] == dataset.HALO_ROLE
 
 
+def test_fuji_corefolder_reserves_only_eligible_halo_parts():
+    from tempfile import TemporaryDirectory
+    from unittest.mock import patch
+
+    key = "#Works_NumberTales"
+    prefix = "data/Works_NumberTales/Images/DB_Primary"
+    core = [f"{prefix}/corefolder/22/core-{i}.png" for i in range(4)]
+    halo = f"{prefix}/attr/halo/valid.png"
+    other = f"{prefix}/attr/halo/other-state.png"
+    missing = f"{prefix}/attr/halo/missing.png"
+    record = {
+        "work_key": key, "db_key": "#DB_Primary", "ai_training": {"allowed": True},
+        "data": {"Num": 22, "AppearanceDetail": [
+            {"DesignElement": "#Element_Halo", "Formation": "corefolder", "img_PNGName": name}
+            for name in ("valid", "other-state", "missing")
+        ]},
+        "images": {"corefolder": [*core, core[0]], "arts": [{"path": other, "form": "beasted"}]},
+    }
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        manifest = root / "manifest.jsonl"
+        manifest.with_name("image-index.json").write_text(json.dumps({
+            "works": {key: {"images": [{"path": rel} for rel in (halo, other, missing)]}},
+        }), encoding="utf-8")
+        for rel in [*core, halo, other]:
+            path = root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        with (patch.object(dataset, "manifest_path", return_value=manifest),
+              patch.object(dataset, "creations_db_root", return_value=root),
+              patch.object(dataset, "group_illustrations", return_value=set())):
+            for limit in (1, 2, 4):
+                refs = dataset.collect_reference_images(record, "corefolder", max_images=limit, state="normal")
+                assert [ref["rel"] for ref in refs] == [*core[:limit - 1], halo]
+                assert refs[-1]["role"] == dataset.HALO_ROLE
+
+
 def test_halo_requires_matching_scope_and_index():
     from tempfile import TemporaryDirectory
     from unittest.mock import patch

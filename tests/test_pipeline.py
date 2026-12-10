@@ -70,6 +70,7 @@ def test_scorpion_tail_and_halo_are_promoted_as_priority_features():
             "Back / Halo: halo featuring heart shapes, a three-color motif, and six bands; "
             + dataset._HALO_NOTE,
             "Back / Motif: a halo-like glowing ring",
+            "[別状態 beasted だけの特徴。今回の絵には描かない] Back / Halo: dark ring; " + dataset._HALO_NOTE,
         ],
         "tails": ["Scorpion-type segmented tail: 3 tails in total, 3 segments per tail (Braided)"],
         "palette": [],
