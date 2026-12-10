@@ -90,7 +90,7 @@ def test_tail_tips_are_listed_with_positions_and_the_layout_reaches_prompt_and_i
                                  "右上に 1 本、右の壁際に 2 本」のとおりにし、6 本すべての先端が見えるように描く"]
     prompts = []
     correction_generator.measure(Path("draft.png"), lambda prompt, _: prompts.append(prompt) or {})
-    assert "髪の房・リボン・衣装の飾り・物の房飾りは尾に入れない" in prompts[0]
+    assert "物の房飾りを末端に数えない" in prompts[0]
 
     preview = _preview(["--badge", "26", "--object", "ベッド", "--tail-layout", "左に 3 本、右上に 1 本、右の壁際に 2 本"])
     prompt = preview["subjects"][0]["prompt"]

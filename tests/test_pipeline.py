@@ -62,6 +62,32 @@ def test_inspection_describes_body_relative_sides_only_when_specified():
     assert "本人の右側" not in "\n".join(correction_generator._identity_lines(character))
 
 
+def test_scorpion_tail_and_halo_are_promoted_as_priority_features():
+    character = {
+        # 判定は TailsUnit 由来の節数と #Element_Halo の行（_HALO_NOTE 付き）だけで行う。語句では拾わない
+        "appearance_details": [
+            "Tail / Motif: three scorpion-type segmented tails gathered as if braided together",
+            "Back / Halo: halo featuring heart shapes, a three-color motif, and six bands; "
+            + dataset._HALO_NOTE,
+            "Back / Motif: a halo-like glowing ring",
+            "[別状態 beasted だけの特徴。今回の絵には描かない] Back / Halo: dark ring; " + dataset._HALO_NOTE,
+        ],
+        "tails": ["Scorpion-type segmented tail: 3 tails in total, 3 segments per tail (Braided)"],
+        "palette": [],
+        "immutable_constraints": [],
+    }
+    keep = "\n".join(prompt_builder._keep_block(character))
+    assert "優先して残す尾の意匠: Scorpion-type segmented tail: 3 tails in total, 3 segments" in keep
+    assert "優先して残す後背装飾" in keep and "heart shapes" in keep
+    assert "glowing ring" not in keep.split("優先して残す後背装飾")[1].split("\n")[0]
+
+    identity = "\n".join(correction_generator._identity_lines(character))
+    assert "重点特徴（尾）: Scorpion-type segmented tail" in identity
+    assert "重点特徴（後背装飾）" in identity and "heart shapes" in identity
+    # 生成側と検査側は同じ行を重点にする
+    assert dataset.priority_features(character)[1] == [character["appearance_details"][1]]
+
+
 def test_corefolder_prompt_uses_corefolder_references_and_no_humanoid_outfit():
     # 2026-11-25 の 42・58 は、コアフォルダから変形させても箱が人型の服を着た（設定画と衣装の色に引っ張られた）
     _, out, _ = _run(["--badge", "58", "--form", "corefolder", "--mode", "0", "--dry-run"])
@@ -259,6 +285,11 @@ class _FakeGenerator:
         return GenerationResult(files=files, model="fake-model", api_mode="fake")
 
 
+def _is_count(images) -> bool:
+    """VisionReview の数え上げ（beauty_review.measure）の呼び出しか。計測文は版ごとに変わるので、画像のラベルで見分ける。"""
+    return [label for label, _ in images] == ["数える対象の画像"]
+
+
 def _fake_vision(inspections, observation=None):
     """Stage 2 の観察と、Stage 4 の検査（ラフの順に ``inspections`` を返す）を演じる。"""
     queue = list(inspections)
@@ -271,7 +302,7 @@ def _fake_vision(inspections, observation=None):
             return {"candidates": [{"index": i, "score": vision.style_score, "differences": []} for i in range(1, count + 1)]}
         seen.append({"text": text, "labels": [label for label, _ in images]})
         if any(mark in Path(images[0][1]).name for mark in ("_corrected_", "_regen_")):   # 直したラフの再検査
-            if "見えているとおりに数えて" in text:
+            if _is_count(images):
                 return dict(_COUNTED)
             outcome = vision.recheck.pop(0) if isinstance(vision.recheck, list) else vision.recheck
             if isinstance(outcome, Exception):
@@ -286,7 +317,7 @@ def _fake_vision(inspections, observation=None):
                 {"position": "画面左", "visible_number": "25", "tail_tips": [{"position": "左下"}]},
                 {"position": "画面右", "visible_number": "52", "tail_tips": []},
             ]}
-        if "見えているとおりに数えて" in text:      # 設定を知らせない計数。判定の直後に、同じラフについて呼ばれる
+        if _is_count(images):      # 設定を知らせない計数。判定の直後に、同じラフについて呼ばれる
             measured = vision.measurements.pop(0) if vision.measurements else dict(_COUNTED)
             if isinstance(measured, Exception):
                 raise measured
@@ -688,7 +719,7 @@ def test_counted_measurements_are_checked_against_the_settings_in_code():
     assert log[0]["missing"] == [] and "先端が見えているのは 5 本（" in log[0]["tail_counts"][0]
     assert any("2 体描かれている" in item for item in log[1]["composition_issues"])
     # 数える呼び出しには設定（本数）を渡さない
-    blind = next(call for call in vision.seen if "見えているとおりに数えて" in call["text"])
+    blind = next(call for call in vision.seen if call["labels"] == ["数える対象の画像"])
     assert "7" not in blind["text"] and blind["labels"] == ["数える対象の画像"]
 
 

@@ -369,6 +369,99 @@ def test_state_and_costume_are_chosen_by_db_name_or_given_as_free_text():
         raise AssertionError("idol を選べてしまった")
 
 
+def test_scorpion_tails_and_halo_are_described_and_referenced():
+    # #78: サソリ型の分節尾が狐の尾に、ヘイローがただの光る輪に寄る。形の作り・節の数・部位図を渡す
+    for badge, segments in (("22", 11), ("3x11", 11), ("333", 3)):
+        summary = dataset.summarize_character(dataset.find_character(badge=badge))
+        tail = summary["tails"][0]
+        assert tail.startswith("Scorpion") and f"{segments} segments per tail" in tail and "lower back" not in tail
+        halo = [line for line in summary["appearance_details"] if "Halo" in line]
+        assert halo and all("documented shape" in line for line in halo)
+    trinitia = dataset.find_character(badge=333)
+    assert "Braided" in dataset.summarize_character(trinitia)["tails"][0]
+    refs = dataset.collect_reference_images(trinitia, "humanoid")
+    halo_refs = [ref for ref in refs if "/attr/halo/" in ref["rel"]]
+    assert [ref["role"] for ref in halo_refs] == [dataset.HALO_ROLE]
+    assert all("NTS-333" in ref["rel"] for ref in refs)           # 本人の部位図だけ
+    core = dataset.collect_reference_images(trinitia, "corefolder")
+    assert not any("/attr/tailsUnit/" in ref["rel"] for ref in core)
+    assert any(ref["role"] == dataset.HALO_ROLE for ref in core)
+
+
+def test_halo_part_sheet_keeps_a_slot_under_the_image_limit():
+    # 全体図だけで上限に届いても、ヘイローの部位図は落とさない（22 のコアフォルダは全体図 4 枚）
+    tread = dataset.find_character(badge="3x11")
+    for form in ("humanoid", "corefolder"):
+        refs = dataset.collect_reference_images(tread, form, max_images=1)
+        assert [ref["role"] for ref in refs] == [dataset.HALO_ROLE]
+        refs = dataset.collect_reference_images(tread, form, max_images=2)
+        assert len(refs) == 2 and refs[-1]["role"] == dataset.HALO_ROLE
+
+
+def test_fuji_corefolder_reserves_only_eligible_halo_parts():
+    from tempfile import TemporaryDirectory
+    from unittest.mock import patch
+
+    key = "#Works_NumberTales"
+    prefix = "data/Works_NumberTales/Images/DB_Primary"
+    core = [f"{prefix}/corefolder/22/core-{i}.png" for i in range(4)]
+    halo = f"{prefix}/attr/halo/valid.png"
+    other = f"{prefix}/attr/halo/other-state.png"
+    missing = f"{prefix}/attr/halo/missing.png"
+    record = {
+        "work_key": key, "db_key": "#DB_Primary", "ai_training": {"allowed": True},
+        "data": {"Num": 22, "AppearanceDetail": [
+            {"DesignElement": "#Element_Halo", "Formation": "corefolder", "img_PNGName": name}
+            for name in ("valid", "other-state", "missing")
+        ]},
+        "images": {"corefolder": [*core, core[0]], "arts": [{"path": other, "form": "beasted"}]},
+    }
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        manifest = root / "manifest.jsonl"
+        manifest.with_name("image-index.json").write_text(json.dumps({
+            "works": {key: {"images": [{"path": rel} for rel in (halo, other, missing)]}},
+        }), encoding="utf-8")
+        for rel in [*core, halo, other]:
+            path = root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        with (patch.object(dataset, "manifest_path", return_value=manifest),
+              patch.object(dataset, "creations_db_root", return_value=root),
+              patch.object(dataset, "group_illustrations", return_value=set())):
+            for limit in (1, 2, 4):
+                refs = dataset.collect_reference_images(record, "corefolder", max_images=limit, state="normal")
+                assert [ref["rel"] for ref in refs] == [*core[:limit - 1], halo]
+                assert refs[-1]["role"] == dataset.HALO_ROLE
+
+
+def test_halo_requires_matching_scope_and_index():
+    from tempfile import TemporaryDirectory
+    from unittest.mock import patch
+
+    key = "#Works_NumberTales"
+    own = "data/Works_NumberTales/Images/DB_SemiPrimary/attr/halo/declared.png"
+    other = "data/Works_NumberTales/Images/DB_Primary/attr/halo/declared.png"
+    record = {
+        "work_key": key, "db_key": "#DB_SemiPrimary",
+        "ai_training": {"allowed": True},
+        "data": {"AppearanceDetail": [{"DesignElement": "#Element_Halo",
+                                        "Formation": "humanoid", "img_PNGName": "declared"}]},
+    }
+    with TemporaryDirectory() as tmp:
+        manifest = Path(tmp) / "manifest.jsonl"
+        index = manifest.with_name("image-index.json")
+        with patch.object(dataset, "manifest_path", return_value=manifest):
+            assert dataset._halo_part_paths(record, "humanoid", "") == []
+            index.write_text(json.dumps({"works": {key: {"images": [{"path": other}]}}}), encoding="utf-8")
+            assert dataset._halo_part_paths(record, "humanoid", "") == []
+            index.write_text(json.dumps({"works": {key: {"images": [{"path": own}, {"path": other}]}}}), encoding="utf-8")
+            assert dataset._halo_part_paths(record, "humanoid", "") == [own]
+            assert dataset._halo_part_paths(record, "corefolder", "") == []
+            record["ai_training"]["discouraged"] = True
+            assert dataset._halo_part_paths(record, "humanoid", "") == []
+
+
 if __name__ == "__main__":
     from _runner import run_module_tests
 
