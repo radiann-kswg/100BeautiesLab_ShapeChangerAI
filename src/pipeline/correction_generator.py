@@ -40,6 +40,7 @@ from ..shape import cues as cue_rules
 from ..shape import objects
 from ..shape.modes import appendage_text, is_sheet, limb_text
 from ..utils import content_policy
+from ..utils.dataset import priority_features
 from ..utils.provider import GenerationResult, ProviderError
 from . import laterality
 from .design_reference import Vision, observation_block
@@ -65,8 +66,20 @@ _LAYOUT_NOTE = {
 _SUBJECT = "依頼者のオリジナルキャラクター"
 
 
+def _priority_identity_lines(character: dict[str, Any]) -> list[str]:
+    """分節尾・ヘイローの意匠を、検査で取りこぼさないよう重点項目として渡す。"""
+    tails, halos = priority_features(character)
+    lines: list[str] = []
+    if tails:
+        lines.append("重点特徴（尾）: " + " / ".join(tails))
+    if halos:
+        lines.append("重点特徴（後背装飾）: " + " / ".join(halos))
+    return lines
+
+
 def _identity_lines(character: dict[str, Any]) -> list[str]:
-    identity = [f"- {line}" for line in character["appearance_details"]]
+    identity = [f"- {line}" for line in _priority_identity_lines(character)]
+    identity += [f"- {line}" for line in character["appearance_details"]]
     identity += [f"- 尾の構造: {line}" for line in character["tails"]]
     if character["palette"]:
         identity.append(f"- 配色: {' / '.join(character['palette'])}")
