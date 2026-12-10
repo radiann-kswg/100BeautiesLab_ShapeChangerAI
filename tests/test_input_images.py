@@ -425,6 +425,35 @@ def test_iteration_survives_a_restart_by_restoring_the_run_from_gcs():
         assert _kinds(painter.calls[0]["references"])[0] == "base"
 
 
+def test_store_run_keeps_the_original_finals_when_canva_exports_are_the_results():
+    """Canva の書き出しが完成画像のとき、元の清書とやり直しも GCS に置く（禁止事項が残った画像は置かない）。"""
+    clear = {"status": "clear", "reason": ""}
+    review = {
+        "stage5_final/joint_01.jpg": clear,
+        "stage5_final/joint_01_retry_01.jpg": clear,
+        "stage5_final/joint_01_side_retry_01.jpg": clear,
+        "stage5_final/joint_01_retry_02.jpg": {"status": "violation", "reason": "x"},
+        "stage5_final/canva/joint_01_canva_01.png": {**clear, "source": "stage5_final/joint_01.jpg"},
+    }
+    with tempfile.TemporaryDirectory() as tmp, _gcs(_Bucket()) as bucket:
+        run_dir = Path(tmp) / "20261210_000000_gemini_joint_a_b"
+        for rel in review:
+            (run_dir / rel).parent.mkdir(parents=True, exist_ok=True)
+            (run_dir / rel).write_bytes(_image(fmt="JPEG" if rel.endswith(".jpg") else "PNG"))
+        (run_dir / "run_meta.json").write_text(json.dumps({
+            "results": [{"file": "stage5_final/canva/joint_01_canva_01.png", "status": "ok"}],
+            "content_review": review}), encoding="utf-8")
+        stored = output_sink.store_run(str(run_dir))
+
+    prefix = f"shapechange/runs/{run_dir.name}/"
+    assert stored["note"] == ""
+    assert stored["stored"][:4] == [prefix + rel for rel in (
+        "stage5_final/canva/joint_01_canva_01.png", "stage5_final/joint_01.jpg",
+        "stage5_final/joint_01_retry_01.jpg", "stage5_final/joint_01_side_retry_01.jpg")]
+    assert prefix + "stage5_final/joint_01_retry_02.jpg" not in bucket.store
+    assert stored["stored"][-1] == prefix + "run_meta.json"
+
+
 def test_restore_run_leaves_metadata_absent_until_all_images_are_available():
     name = "retryable-run"
     prefix = f"shapechange/runs/{name}/"
