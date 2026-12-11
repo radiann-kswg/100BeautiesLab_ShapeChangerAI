@@ -330,6 +330,7 @@ Stage 5 はやり直しの理由が左右反転だけなら、元の清書を部
 - 画像モデル: `GEMINI_API_KEY` と `GEMINI_IMAGE_MODEL`（未設定なら `GEMINI_REFERENCE_MODEL`）、`OPENAI_API_KEY` と `OPENAI_IMAGE_MODEL`。既定の `mixed` は両方のキーを使う。
 - 検査: `OPENAI_API_KEY` と `SHAPECHANGE_VISION_MODEL`（既定 `gpt-6.2-sol`）。GeneratorsAI の `GPT_MODEL` は読まない（2026-11-26 に gpt-4o から替えた。比較は Issue #25）。
 - Canva: `CANVA_ACCESS_TOKEN`（GeneratorsAI と同じ連携。取得と更新は下の「Canva の連携」）。
+- 参照画像の縮小: `SHAPECHANGE_REF_MAX_SIDE`（既定 1536、512〜4096）。生成 API へ送る参照画像の長辺をこの値まで縮め、画像入力トークンを減らす（#88）。
 
 ### Canva の連携
 
@@ -364,10 +365,24 @@ outputs/{YYYYMMDD_HHMMSS}_{provider}_mode{NN}_{作品}-{識別子}/
 ├── stage3_rough/rough_NN.png
 ├── stage4_correct/analysis_log.json    ラフごとの指摘・数えた本数・処置
 ├── stage4_correct/rough_NN_corrected_01.png / rough_NN_regen_01.png
-└── stage5_final/mode04_….png       完成画像（Canva 仕上げは stage5_final/canva/）
+├── stage5_final/mode04_….png       完成画像（Canva 仕上げは stage5_final/canva/）
+└── manual_fix/                     自動修正の上限後も指摘が残った清書の写しと issues.json（あるときだけ）
 ```
 
 改稿は実行フォルダー名の末尾に `_iterN` が付く。合同生成は `…_joint_{対象}_{対象}/` に、キャラクターごとの `char_{対象}/stage2〜4` と、全員を描いた `stage5_final/joint_01.png` を置く。`--quick` は実行フォルダー直下に画像を置く。3 つの記録は生成 API を呼ぶ前に作るので、失敗時もプロンプトと条件が残る。`outputs/` は Git の追跡対象外。
+
+## API と手作業の分担（ハイブリッド運用）
+
+崩れやすい変換を API で繰り返すと従量課金が膨らむので、成功率の安定した定型変換だけを API で自動化し、残りは定額枠の Gemini のチャットで仕上げる（#88）。
+
+| 区分 | 対象 |
+| --- | --- |
+| API で自動化 | 形態（`--mode`）・物品化・状態の 5 段階生成と `--quick`。ラフの修正と清書のやり直しは、それぞれ上限の回数（Stage 5 は取り違え・描き直し・左右の各 1 回）まで |
+| チャットで手作業 | 複雑なポーズ変更・衣装変換の検証と、上限まで直しても検査の指摘が残った清書の部分修正 |
+
+- 指摘が残った清書は API に再投入せず、`manual_fix/` に写しと指摘一覧（`issues.json`）を置く（`run_meta.json` の `stages.stage5.manual_fix`）。Gemini のチャットで部分修正し、直した画像は依頼者自身の作品と同じく出所を確かめてから入力画像に戻す。原著作者のガイドラインの禁止事項が残った清書（withheld）は退避しない。
+- 変換種別ごとの成功率とコストは、各実行の `run_meta.json`（`status`・`issues`・`stage5.retries`・`max_generated_images`）から集計する。
+- Batch API（OpenAI・Gemini とも半額・24 時間以内）は、各段の結果を見て次の段を決める 5 段階には合わない。使うなら、急がない `--quick` の一括生成に限って検討する（未実装）。
 
 ## コネクタ（MCP サーバー）
 

@@ -39,6 +39,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shutil
 import sys
 import unicodedata
 from dataclasses import dataclass
@@ -752,6 +753,26 @@ def build_plan(args: argparse.Namespace, argv: list[str] | None = None, *,
                 observations=observations if isinstance(observations, dict) else {})
 
 
+MANUAL_FIX_DIR = "manual_fix"
+
+
+def _escalate_to_manual(run_dir: Path, images: list[Path], issues: dict[str, list[str]]) -> dict[str, Any]:
+    """自動のやり直しの上限（Stage 5 の各修正 1 回）を使い切っても指摘が残った清書を、手作業の修正用に退避する。
+
+    API へ再投入せず、``manual_fix/`` の写しと指摘一覧を Gemini のチャットなどで部分修正する（#88）。
+    禁止事項が残った清書（withheld）は渡さない。
+    """
+    target = run_dir / MANUAL_FIX_DIR
+    target.mkdir(parents=True, exist_ok=True)
+    entries = []
+    for image in images:
+        shutil.copyfile(image, target / image.name)
+        entries.append({"image": image.name, "source": _relative([image], run_dir)[0], "issues": issues[image.name]})
+    (target / "issues.json").write_text(json.dumps(entries, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"[INFO] 自動修正の上限に達したため、{len(entries)} 枚を手作業の修正用に退避しました: {target}")
+    return {"dir": MANUAL_FIX_DIR, "images": [entry["image"] for entry in entries]}
+
+
 def _relative(paths: list[Path], run_dir: Path) -> list[str]:
     return [path.relative_to(run_dir).as_posix() for path in paths]
 
@@ -1218,6 +1239,9 @@ def execute(
             print("[INFO] 尾の本数は自動では判断しません。数え上げの記録（当てにならないことがあります）: "
                   + " / ".join(f"{name}: {'、'.join(items)}" for name, items in counts.items()))
     stages["stage5"]["inspection"] = summary["final_inspection"] = inspected
+    if issues:
+        summary["manual_fix"] = stages["stage5"]["manual_fix"] = _escalate_to_manual(
+            run_dir, [path for path in released if path.name in issues], issues)
     if stage5["retries"]:
         stages["stage5"]["retries"] = summary["final_retries"] = stage5["retries"]
     if args.tripo_check:

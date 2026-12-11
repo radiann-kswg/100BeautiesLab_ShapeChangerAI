@@ -481,6 +481,10 @@ def test_a_run_still_draws_when_every_inspection_fails():
         (run_dir,) = Path(tmp).iterdir()
         meta = json.loads((run_dir / "run_meta.json").read_text(encoding="utf-8"))
         assert (run_dir / meta["results"][0]["file"]).is_file()
+        # 自動修正の上限を使い切って指摘が残った清書は、API へ再投入せず手作業の修正用に退避する（#88）
+        manual = json.loads((run_dir / "manual_fix" / "issues.json").read_text(encoding="utf-8"))
+        assert [entry["image"] for entry in manual] == meta["stages"]["stage5"]["manual_fix"]["images"]
+        assert all((run_dir / "manual_fix" / entry["image"]).is_file() for entry in manual)
     assert code == 0 and meta["status"] == "ok_with_issues", out
     (issues,) = meta["issues"].values()
     assert issues[0].startswith("未確認:")
