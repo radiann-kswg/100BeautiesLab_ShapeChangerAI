@@ -29,6 +29,7 @@
     python -m src.pipeline.shape_pipeline --natural "85(ハッコ)が箱化している様子"
     python -m src.pipeline.shape_pipeline --badge 57 --mode 4 --iterate-from <実行フォルダー名> --revisions "尾を 7 本に"
     python -m src.pipeline.shape_pipeline --badge 57 --mode 4 --images references/images.json --dry-run
+    python -m src.pipeline.shape_pipeline --from-pack _ideas/approved/20261212_25-cube.yaml --dry-run
     python -m src.pipeline.shape_pipeline --list-modes
 
 課金を伴うため、先に ``--dry-run`` でプロンプトと参照画像を確認してから本番実行する。
@@ -339,6 +340,9 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--revisions", default="", help="再生成で変えた点（; 区切り）")
     run.add_argument("--retry-of", default="", help="再生成元の実行フォルダー（記録用）")
     run.add_argument("--overrides", default="", help=argparse.SUPPRESS)   # 改稿で上書きした指定（記録用。コネクタが渡す）
+    run.add_argument("--from-pack", default="", metavar="YAML",
+                     help="チャットで確定した構図の prompt-pack（docs/usage-prompt-pack.md）からキャラクター・形状・場面を埋める")
+    run.add_argument("--pack-meta", default="", help=argparse.SUPPRESS)   # pack の要約（記録用。--from-pack とコネクタが渡す）
     run.add_argument("--out", help="出力ベース（既定 outputs/）")
     run.add_argument("--dry-run", action="store_true", help="生成せず、プロンプトと参照画像を表示する")
     run.add_argument("--list-modes", action="store_true", help="形状の一覧と寸法を表示する")
@@ -588,6 +592,38 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     if args.rough_count is not None and not 1 <= args.rough_count <= 5:
         parser.error("--rough-count は 1〜5 で指定してください。")
     return args
+
+
+_PACK_EXCLUSIVE = ("--natural", "--joint", "--subjects", "--states", "--iterate-from", "--quick", "--images", "--name")
+
+
+def _given(argv: list[str], flag: str) -> bool:
+    return any(arg == flag or arg.startswith(flag + "=") for arg in argv)
+
+
+def expand_pack(argv: list[str]) -> list[str]:
+    """``--from-pack YAML`` を、pack に書いた指定の引数に置き換える。無ければそのまま返す。"""
+    index = next((i for i, arg in enumerate(argv) if arg == "--from-pack" or arg.startswith("--from-pack=")), None)
+    if index is None:
+        return argv
+    if argv[index] == "--from-pack":
+        if index + 1 >= len(argv):
+            raise PipelineInputError("--from-pack に prompt-pack の YAML ファイルを指定してください。")
+        value, rest = argv[index + 1], argv[:index] + argv[index + 2:]
+    else:
+        value, rest = argv[index].split("=", 1)[1], argv[:index] + argv[index + 1:]
+    from .prompt_pack import load_pack
+
+    try:
+        pack = load_pack(value)
+    except ValueError as err:
+        raise PipelineInputError(str(err)) from err
+    clashes = [flag for flag in _PACK_EXCLUSIVE if _given(rest, flag)]
+    clashes += [arg.split("=", 1)[0] for arg in pack.argv() if _given(rest, arg.split("=", 1)[0])]
+    if clashes:
+        raise PipelineInputError(f"--from-pack と一緒に指定できない引数があります: {', '.join(dict.fromkeys(clashes))}"
+                                 "（pack に書くか、pack を使わずに指定してください）")
+    return pack.argv() + [f"--pack-meta={pack.meta_json()}"] + rest
 
 
 def expand_natural(argv: list[str], ask: Callable[..., dict[str, Any]] | None = None
@@ -907,6 +943,7 @@ def execute(
         "aspect": plan.aspect,
         "count": args.count,
         "rough_count": None if args.quick else plan.rough_count,
+        "prompt_pack": json.loads(args.pack_meta) if args.pack_meta else None,
         "scene": args.scene,
         "style": args.style,
         "extra": args.extra,
@@ -1296,6 +1333,9 @@ def describe_plan(plan: Plan) -> dict[str, Any]:
         "provider": args.provider, "layout": args.layout, "composition": args.composition, "aspect": plan.aspect,
         "retry_of": plan.retry_of, "iteration": plan.iteration or None, "revisions": plan.revisions,
         "max_generated_images": plan.max_generated_images,
+        "rough_count": None if args.quick else plan.rough_count,
+        "scene": args.scene, "extra": args.extra,
+        "prompt_pack": json.loads(args.pack_meta) if args.pack_meta else None,
         "tripo_check": bool(args.tripo_check and not args.quick),
         "tripo_note": plan.tripo_note,
         "warnings": _plan_warnings(plan),
@@ -1347,7 +1387,7 @@ def describe_plan(plan: Plan) -> dict[str, Any]:
 def _plan_from(argv: list[str], ask: Callable[..., dict[str, Any]] | None,
                fetch: input_images.Fetch | None) -> tuple[Plan, dict[str, Any] | None]:
     _load_env()
-    argv, interpretation = expand_natural(list(argv), ask)
+    argv, interpretation = expand_natural(expand_pack(list(argv)), ask)
     try:
         args = parse_args(argv)
     except SystemExit as err:
@@ -1410,7 +1450,7 @@ def run(argv: list[str] | None = None, *, ask: Callable[..., dict[str, Any]] | N
             stream.reconfigure(errors="replace")
     _load_env()
     try:
-        argv, interpretation = expand_natural(list(sys.argv[1:] if argv is None else argv), ask)
+        argv, interpretation = expand_natural(expand_pack(list(sys.argv[1:] if argv is None else argv)), ask)
         args = parse_args(argv)
         if args.list_characters:
             _print_characters(args.work)

@@ -198,6 +198,30 @@ class GenerateCharacterInput(_Common):
     expression: str = Field("", max_length=200, description=_EXPRESSION)
     tail_layout: str = Field("", max_length=200, description=_TAIL_LAYOUT)
     quick: bool = Field(False, description="1 回だけ生成し、出力前にガイドラインの禁止事項を検査する")
+    pack: str = Field(
+        "", max_length=4000,
+        description="定額のチャットで確定した構図の prompt-pack（YAML の本文。schema: prompt-pack/v1、形状は sc 節）。"
+                    "渡すと badge・form・mode/object・scene・extra・style・形状の細目・rough_count を pack から埋める"
+                    "（同じ項目を別に渡すとエラー）。形式は docs/usage-prompt-pack.md。確定していない案は渡さない")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _apply_pack(cls, data: Any) -> Any:
+        """pack があれば、その中身で badge などを埋める。pack と別の指定が重なったら止める。"""
+        if not isinstance(data, dict) or not str(data.get("pack") or "").strip():
+            return data
+        from ..pipeline.prompt_pack import load_pack
+
+        pack = load_pack(str(data["pack"]), allow_path=False)
+        clashes = [key for key in ("name", "images", "quick") if data.get(key)]
+        filled = dict(data)
+        for key, value in pack.tool_fields().items():
+            if data.get(key) not in (None, "", [], {}):
+                clashes.append(key)
+            filled[key] = value
+        if clashes:
+            raise ValueError(f"{', '.join(clashes)} は pack と一緒に渡せません（pack に書くか、pack を使わずに指定してください）。")
+        return filled
 
     @model_validator(mode="after")
     def _one_target(self) -> "GenerateCharacterInput":
@@ -384,6 +408,10 @@ async def shapechange_generate_character(params: GenerateCharacterInput) -> str:
     先に dry_run: true で内容を確かめ、利用者の承認を得てから呼ぶ。images で入力画像を渡せる。"""
     data = params.model_dump()
     dry_run = data.pop("dry_run")
+    pack = data.pop("pack")
+    if pack:
+        from ..pipeline.prompt_pack import load_pack
+        data["pack_meta"] = load_pack(pack, allow_path=False).meta_json()
     return await _generate("generate_character", tools.build_argv(data), dry_run)
 
 
