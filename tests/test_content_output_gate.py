@@ -75,6 +75,7 @@ def test_final_with_prohibited_content_is_withheld_from_canva_and_outputs():
     judged = meta["content_review"][name]
     assert judged["status"] == "violation" and judged["works"] == ["#Works_NumberTales"] and judged["items"] == [_BAD]
     assert "issues" not in result                               # 禁止事項は品質の指摘として返さない
+    assert "manual_fix" not in result and "manual_fix" not in meta["stages"]["stage5"]
 
 
 def test_unchecked_final_is_withheld_not_released():
@@ -101,6 +102,8 @@ def test_redo_that_swaps_decoration_for_prohibited_content_is_not_adopted():
     review = meta["content_review"]
     assert review["stage5_final/mode04_NumberTales-57_01.png"]["status"] == "clear"
     assert review["stage5_final/mode04_NumberTales-57_01_retry_01.png"]["status"] == "violation"
+    assert result["manual_fix"]["images"] == ["mode04_NumberTales-57_01.png"]
+    assert meta["stages"]["stage5"]["manual_fix"] == result["manual_fix"]
 
 
 def test_redo_that_swaps_one_prohibited_item_for_another_is_not_adopted():
