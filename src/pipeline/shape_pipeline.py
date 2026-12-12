@@ -29,6 +29,7 @@
     python -m src.pipeline.shape_pipeline --natural "85(ハッコ)が箱化している様子"
     python -m src.pipeline.shape_pipeline --badge 57 --mode 4 --iterate-from <実行フォルダー名> --revisions "尾を 7 本に"
     python -m src.pipeline.shape_pipeline --badge 57 --mode 4 --images references/images.json --dry-run
+    python -m src.pipeline.shape_pipeline --from-pack _ideas/approved/20261212_25-cube.yaml --dry-run
     python -m src.pipeline.shape_pipeline --list-modes
 
 課金を伴うため、先に ``--dry-run`` でプロンプトと参照画像を確認してから本番実行する。
@@ -247,10 +248,11 @@ def _print_characters(work_key: str | None) -> None:
               f"\t{dataset.display_name(record)}")
 
 
-def build_parser() -> argparse.ArgumentParser:
+def build_parser(*, allow_abbrev: bool = True) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m src.pipeline.shape_pipeline",
         description="創作キャラクターの形状変化イラストを生成する。",
+        allow_abbrev=allow_abbrev,
     )
     who = parser.add_argument_group("キャラクター")
     who.add_argument("--badge", help="バッジ（例: 57, 2B, EZ1, ENE）。作品コード付き（NTS-57, SAR-EZ1）なら --work は不要。"
@@ -340,6 +342,9 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--revisions", default="", help="再生成で変えた点（; 区切り）")
     run.add_argument("--retry-of", default="", help="再生成元の実行フォルダー（記録用）")
     run.add_argument("--overrides", default="", help=argparse.SUPPRESS)   # 改稿で上書きした指定（記録用。コネクタが渡す）
+    run.add_argument("--from-pack", metavar="YAML",
+                     help="チャットで確定した構図の prompt-pack（docs/usage-prompt-pack.md）からキャラクター・形状・場面を埋める")
+    run.add_argument("--pack-meta", default="", help=argparse.SUPPRESS)   # pack の要約（記録用。--from-pack とコネクタが渡す）
     run.add_argument("--out", help="出力ベース（既定 outputs/）")
     run.add_argument("--dry-run", action="store_true", help="生成せず、プロンプトと参照画像を表示する")
     run.add_argument("--list-modes", action="store_true", help="形状の一覧と寸法を表示する")
@@ -535,8 +540,11 @@ def _subject_form(record: dict[str, Any], entry: dict[str, Any], common: str | N
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
-    parser = build_parser()
+    # pack の引数を展開した後は、省略形から別の値で上書きできないようにする。
+    parser = build_parser(allow_abbrev=not _given(argv, "--pack-meta"))
     args = parser.parse_args(argv)
+    if args.from_pack is not None:
+        parser.error("prompt-pack は正式名の --from-pack で指定してください。")
     if args.list_modes or args.list_characters:
         return args
     args.subject_list = []
@@ -589,6 +597,40 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     if args.rough_count is not None and not 1 <= args.rough_count <= 5:
         parser.error("--rough-count は 1〜5 で指定してください。")
     return args
+
+
+_PACK_EXCLUSIVE = ("--from-pack", "--pack-meta", "--natural", "--joint", "--subjects", "--states",
+                   "--iterate-from", "--quick", "--images", "--ref", "--name")
+
+
+def _given(argv: list[str], flag: str) -> bool:
+    return any(arg == flag or arg.startswith(flag + "=") for arg in argv)
+
+
+def expand_pack(argv: list[str]) -> list[str]:
+    """``--from-pack YAML`` を、pack に書いた指定の引数に置き換える。無ければそのまま返す。"""
+    index = next((i for i, arg in enumerate(argv) if arg == "--from-pack" or arg.startswith("--from-pack=")), None)
+    if index is None:
+        return argv
+    if argv[index] == "--from-pack":
+        if index + 1 >= len(argv):
+            raise PipelineInputError("--from-pack に prompt-pack の YAML ファイルを指定してください。")
+        value, rest = argv[index + 1], argv[:index] + argv[index + 2:]
+    else:
+        value, rest = argv[index].split("=", 1)[1], argv[:index] + argv[index + 1:]
+    from .prompt_pack import PACK_FIELDS, load_pack
+
+    try:
+        pack = load_pack(value)
+    except ValueError as err:
+        raise PipelineInputError(str(err)) from err
+    clashes = [flag for flag in _PACK_EXCLUSIVE if _given(rest, flag)]
+    pack_flags = (f"--{field.replace('_', '-')}" for field in PACK_FIELDS)
+    clashes.extend(flag for flag in pack_flags if _given(rest, flag))
+    if clashes:
+        raise PipelineInputError(f"--from-pack と一緒に指定できない引数があります: {', '.join(clashes)}"
+                                 "（pack に書くか、pack を使わずに指定してください）")
+    return pack.argv() + [f"--pack-meta={pack.meta_json()}"] + rest
 
 
 def expand_natural(argv: list[str], ask: Callable[..., dict[str, Any]] | None = None
@@ -928,6 +970,7 @@ def execute(
         "aspect": plan.aspect,
         "count": args.count,
         "rough_count": None if args.quick else plan.rough_count,
+        "prompt_pack": json.loads(args.pack_meta) if args.pack_meta else None,
         "scene": args.scene,
         "style": args.style,
         "extra": args.extra,
@@ -1320,6 +1363,9 @@ def describe_plan(plan: Plan) -> dict[str, Any]:
         "provider": args.provider, "layout": args.layout, "composition": args.composition, "aspect": plan.aspect,
         "retry_of": plan.retry_of, "iteration": plan.iteration or None, "revisions": plan.revisions,
         "max_generated_images": plan.max_generated_images,
+        "rough_count": None if args.quick else plan.rough_count,
+        "scene": args.scene, "extra": args.extra,
+        "prompt_pack": json.loads(args.pack_meta) if args.pack_meta else None,
         "tripo_check": bool(args.tripo_check and not args.quick),
         "tripo_note": plan.tripo_note,
         "warnings": _plan_warnings(plan),
@@ -1371,7 +1417,7 @@ def describe_plan(plan: Plan) -> dict[str, Any]:
 def _plan_from(argv: list[str], ask: Callable[..., dict[str, Any]] | None,
                fetch: input_images.Fetch | None) -> tuple[Plan, dict[str, Any] | None]:
     _load_env()
-    argv, interpretation = expand_natural(list(argv), ask)
+    argv, interpretation = expand_natural(expand_pack(list(argv)), ask)
     try:
         args = parse_args(argv)
     except SystemExit as err:
@@ -1434,7 +1480,7 @@ def run(argv: list[str] | None = None, *, ask: Callable[..., dict[str, Any]] | N
             stream.reconfigure(errors="replace")
     _load_env()
     try:
-        argv, interpretation = expand_natural(list(sys.argv[1:] if argv is None else argv), ask)
+        argv, interpretation = expand_natural(expand_pack(list(sys.argv[1:] if argv is None else argv)), ask)
         args = parse_args(argv)
         if args.list_characters:
             _print_characters(args.work)

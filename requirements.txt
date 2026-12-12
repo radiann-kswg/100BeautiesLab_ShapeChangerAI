@@ -14,4 +14,6 @@ tripo3d>=1.0.0
 
 # .env の読み込みと参照画像の縮小
 python-dotenv>=1.0.0
+# prompt-pack（チャットで確定した構図の受け渡し、docs/usage-prompt-pack.md）
+PyYAML>=6.0
 Pillow>=10.0.0
