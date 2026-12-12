@@ -167,6 +167,14 @@ class _Common(_Base):
 
 
 class GenerateCharacterInput(_Common):
+    model_config = ConfigDict(json_schema_extra={"oneOf": [
+        {"required": ["pack"], "properties": {"pack": {"pattern": r"\S"}}},
+        {"anyOf": [
+            {"required": [field], "properties": {field: {"type": "string", "pattern": r"\S"}}}
+            for field in ("badge", "name")
+        ]},
+    ]})
+
     badge: Optional[str] = Field(None, description="バッジ（例: 57, 2B, EZ1, ENE）。作品コード付き（NTS-57, SAR-EZ1）なら work は不要。"
                                                    "番号と作品内の識別子（2-alt, Mouse）も使える")
     name: Optional[str] = Field(None, description="名前の一部（badge の代わりに指定）")
@@ -198,9 +206,39 @@ class GenerateCharacterInput(_Common):
     expression: str = Field("", max_length=200, description=_EXPRESSION)
     tail_layout: str = Field("", max_length=200, description=_TAIL_LAYOUT)
     quick: bool = Field(False, description="1 回だけ生成し、出力前にガイドラインの禁止事項を検査する")
+    pack: str = Field(
+        "", max_length=4000,
+        description="定額のチャットで確定した構図の prompt-pack（YAML の本文。schema: prompt-pack/v1、形状は sc 節）。"
+                    "渡すと badge・form・mode/object・scene・extra・style・形状の細目・rough_count を pack から埋める"
+                    "（これらの個別指定や画像との併用は不可）。形式は docs/usage-prompt-pack.md。確定していない案は渡さない")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _apply_pack(cls, data: Any) -> Any:
+        """pack があれば、その中身で badge などを埋める。pack と別の指定が重なったら止める。"""
+        if not isinstance(data, dict):
+            return data
+        pack_text = data.get("pack")
+        if not isinstance(pack_text, str) or not pack_text.strip():
+            return data
+        from ..pipeline.prompt_pack import PACK_FIELDS, load_pack
+
+        pack = load_pack(pack_text, allow_path=False)
+        clashes = [key for key in ("images", "quick") if data.get(key)]
+        for key in ("name", *PACK_FIELDS):
+            value = data.get(key)
+            if isinstance(value, str):
+                value = value.strip()
+            if value not in (None, ""):
+                clashes.append(key)
+        if clashes:
+            raise ValueError(f"{', '.join(clashes)} は pack と一緒に渡せません（pack に書くか、pack を使わずに指定してください）。")
+        return data | pack.tool_fields()
 
     @model_validator(mode="after")
     def _one_target(self) -> "GenerateCharacterInput":
+        if not (self.badge or self.name):
+            raise ValueError("キャラクターの badge、name、または pack を指定してください。")
         if (self.mode is None) == (not self.object):
             raise ValueError("mode（形状番号）か object（物品化の変形先の名前）の、どちらか一方を指定してください。")
         if self.parts and self.parts.model_dump(exclude_none=True) and not self.object:
@@ -384,6 +422,10 @@ async def shapechange_generate_character(params: GenerateCharacterInput) -> str:
     先に dry_run: true で内容を確かめ、利用者の承認を得てから呼ぶ。images で入力画像を渡せる。"""
     data = params.model_dump()
     dry_run = data.pop("dry_run")
+    pack = data.pop("pack")
+    if pack:
+        from ..pipeline.prompt_pack import load_pack
+        data["pack_meta"] = load_pack(pack, allow_path=False).meta_json()
     return await _generate("generate_character", tools.build_argv(data), dry_run)
 
 
