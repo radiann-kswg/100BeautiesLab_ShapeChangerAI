@@ -33,7 +33,7 @@ sc:                           # SC では必須
   mode: 4                     # 形状番号（--list-modes。0 立方体・4 真球 など）。object とどちらか一方
   object: ""                  # 物品化の変形先の名前（例: ソファ）
   placement: showcase         # showcase（形を見せる。既定）/ scene（場面に溶け込ませる）
-  face: keep                  # 物品化で顔を残すか（keep / none。object のときだけ）
+  # face: none                # 物品化で顔を残すか（keep / none）。object のときだけ書ける
   amount: 1.0                 # 変形量（0 より大きく 1 以下。物品化では書かない）
   size: 1.0                   # 形状の大きさ（0.2〜2。物品化では書かない）
   arms: fold                  # keep / fold / hide

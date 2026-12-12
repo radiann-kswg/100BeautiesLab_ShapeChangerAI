@@ -23,7 +23,7 @@ DB の特徴（耳・尻尾・髪色など）を書かない。チャットで�
       mode: 4                     # 形状番号（--list-modes）。object とどちらか一方
       object: ""                  # 物品化の変形先の名前
       placement: showcase         # showcase（形を見せる）/ scene（場面に溶け込ませる）
-      face: keep                  # 物品化で顔を残すか（object のときだけ）
+      # face: none                # 物品化で顔を残すか（keep / none）。object のときだけ書ける
       amount: 1.0
       size: 1.0
       arms: fold
