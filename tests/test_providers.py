@@ -12,6 +12,7 @@ import os
 import sys
 import tempfile
 import types
+from unittest.mock import patch
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -325,6 +326,23 @@ def test_gemini_empty_image_sleep_uses_the_default():
                 sys.modules.pop(name, None)
             else:
                 sys.modules[name] = module
+
+
+
+def test_reference_images_are_shrunk_before_sending():
+    # 参照画像は送る前に長辺を縮め、画像入力トークンを減らす（#88）
+    from PIL import Image
+    from src.utils import provider
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "big.png"
+        Image.new("RGB", (3000, 1000), "white").save(path)
+        ref = {"path": str(path), "rel": "big.png"}
+        for env, expected in (({}, 1536), ({"SHAPECHANGE_REF_MAX_SIDE": "1024"}, 1024),
+                              ({"SHAPECHANGE_REF_MAX_SIDE": "abc"}, 1536)):
+            with patch.dict(os.environ, env):
+                ((_, data, _),) = provider.load_references([ref])
+            with Image.open(io.BytesIO(data)) as image:
+                assert max(image.size) == expected, (env, image.size)
 
 
 if __name__ == "__main__":
