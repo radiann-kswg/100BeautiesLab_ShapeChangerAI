@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import sys
 import tempfile
 from pathlib import Path
@@ -16,9 +17,6 @@ if str(_ROOT) not in sys.path:
 from src.mcp_server import tools  # noqa: E402
 from src.pipeline import shape_pipeline  # noqa: E402
 from src.pipeline.prompt_pack import load_pack, parse_pack  # noqa: E402
-from src.utils import content_policy  # noqa: E402
-
-content_policy.load = lambda: None
 
 PACK = """schema: prompt-pack/v1
 approved_by: radiann
@@ -93,6 +91,9 @@ def test_bad_packs_stop_with_a_reason():
     assert "0〜15" in _rejects(_data(sc__mode=True))
     assert "知らない項目" in _rejects(_data(sc__modes=3))
     assert "知らない項目" in _rejects(_data(run={"rough_counts": 3}))
+    assert "知らない項目" in _rejects(_data(run={1: 2, "rough_counts": 3}))
+    assert "run は対応表" in _rejects(_data(run=False))
+    assert "sc.amount" in _rejects(_data(sc__amount=float("nan")))
     assert "知らない項目" in _rejects(_data(target={"num": 57, "from": "humanoid"}))
     assert "知らない項目" in _rejects(_data(extra="x"))
     assert "1〜5" in _rejects(_data(run={"rough_count": 6}))
@@ -110,6 +111,12 @@ def test_a_ga_pack_with_an_sc_section_is_the_same_file():
     assert load_pack(ga, allow_path=False).mode == 0
 
 
+def test_documented_pack_is_valid():
+    doc = (_ROOT / "docs/usage-prompt-pack.md").read_text(encoding="utf-8")
+    example = doc.split("```yaml\n", 1)[1].split("\n```", 1)[0]
+    assert load_pack(example, allow_path=False).mode == 4
+
+
 def test_from_pack_expands_and_records_the_pack():
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "pack.yaml"
@@ -117,7 +124,8 @@ def test_from_pack_expands_and_records_the_pack():
         argv = shape_pipeline.expand_pack(["--from-pack", str(path), "--dry-run"])
         assert argv[0] == "--badge=57" and argv[-1] == "--dry-run"
         assert any(arg.startswith("--pack-meta=") and path.as_posix() in arg for arg in argv)
-        for clash in (["--mode", "3"], ["--scene=海"], ["--joint", "85:0,73:3"], ["--quick"], ["--rough-count=4"]):
+        for clash in (["--mode", "3"], ["--scene=海"], ["--joint", "85:0,73:3"], ["--quick"],
+                      ["--rough-count=4"], ["--composition=scene"], ["--ref=trial.png"]):
             try:
                 shape_pipeline.expand_pack(["--from-pack", str(path), *clash])
             except shape_pipeline.PipelineInputError as err:
@@ -125,6 +133,8 @@ def test_from_pack_expands_and_records_the_pack():
                 continue
             raise AssertionError(f"pack と重なる指定を受け付けた: {clash}")
         plan = tools.dry_run([f"--from-pack={path}"])
+        assert tools.dry_run([f"--from-pack={path}", "--im=[]"])["status"] == "error"
+        assert tools.dry_run([f"--from-pack={path}", "--mo=3"])["status"] == "error"
     assert plan["status"] == "dry_run", plan
     assert plan["rough_count"] == 2 and plan["prompt_pack"]["approved_by"] == "radiann"
     assert plan["subjects"][0]["shape"].endswith("真球") and plan["extra"] == "構図: 斜め前からのアングル"
@@ -139,7 +149,9 @@ def test_connector_input_fills_from_the_pack():
     params = GenerateCharacterInput(pack=PACK)
     assert params.badge == "57" and params.mode == 4 and params.rough_count == 2
     assert params.extra == "構図: 斜め前からのアングル" and params.scene.startswith("図書館")
-    for bad in ({"badge": "25"}, {"mode": 0}, {"object": "ソファ"}, {"quick": True}, {"name": "イズナ"}):
+    for bad in ({"badge": "25"}, {"mode": 0}, {"object": "ソファ"}, {"quick": True}, {"name": "イズナ"},
+                {"composition": "scene"}, {"images": [{"object_key": "trial.png", "role": "composition",
+                                                       "provenance": "own_work"}]}):
         try:
             GenerateCharacterInput(pack=PACK, **bad)
         except ValueError:
@@ -151,8 +163,27 @@ def test_connector_input_fills_from_the_pack():
         pass
     else:
         raise AssertionError("MCP の pack でファイルのパスを受け付けた")
-    schema = GenerateCharacterInput.model_json_schema()
-    assert "badge" not in schema.get("required", []) and "pack" in schema["properties"]
+    try:
+        GenerateCharacterInput(mode=4)
+    except ValueError as err:
+        assert "badge" in str(err)
+    else:
+        raise AssertionError("対象を省略した入力が通った")
+
+
+def test_published_tool_schema_accepts_pack_or_existing_selector():
+    try:
+        from src.mcp_server.server import mcp
+        from jsonschema import Draft202012Validator
+    except ImportError:
+        return
+    tool = next(tool for tool in asyncio.run(mcp.list_tools()) if tool.name == "shapechange_generate_character")
+    schema = Draft202012Validator(tool.inputSchema)
+    assert schema.is_valid({"params": {"pack": PACK, "dry_run": True}})
+    assert schema.is_valid({"params": {"badge": "57", "mode": 0}})
+    assert schema.is_valid({"params": {"name": "イズナ", "object": "ソファ"}})
+    assert not schema.is_valid({"params": {"mode": 4}})
+    assert not schema.is_valid({"params": {"pack": PACK, "badge": "57"}})
 
 
 if __name__ == "__main__":

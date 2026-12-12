@@ -42,6 +42,7 @@ DB の特徴（耳・尻尾・髪色など）を書かない。チャットで�
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -66,6 +67,8 @@ _RUN_KEYS = {"rough_count"}
 SCENE_TEXT_MAX = 600    # 補足と描かないものを足した場面の文の上限。MCP の scene と同じ
 EXTRA_TEXT_MAX = 600    # 構図の言い回しを入れた追加の作画指定の上限。MCP の extra と同じ
 PACK_TEXT_MAX = 4000    # MCP で受け付ける pack の本文の上限
+PACK_FIELDS = ("badge", "form", "mode", "object", "scene", "extra", "style", "composition", "face",
+               "amount", "size", "arms", "legs", "appendages", "tail_layout", "expression", "rough_count")
 
 
 @dataclass(frozen=True)
@@ -177,7 +180,7 @@ def _ratio(data: dict, key: str, low: float, high: float, *, low_open: bool = Fa
         return 1.0
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"prompt-pack の sc.{key} は数で書いてください: {value!r}")
-    if (value <= low if low_open else value < low) or value > high:
+    if (value <= low if low_open else value < low) or value > high or not math.isfinite(value):
         bound = f"{low} より大きく {high} 以下" if low_open else f"{low}〜{high}"
         raise ValueError(f"prompt-pack の sc.{key} は {bound} にしてください: {value!r}")
     return float(value)
@@ -185,7 +188,7 @@ def _ratio(data: dict, key: str, low: float, high: float, *, low_open: bool = Fa
 
 def _reject_unknown(section: dict, allowed: set[str], name: str) -> None:
     """書き間違えた項目が黙って既定値に置き換わらないように止める（例: run.rough_counts でラフが既定に戻る）。"""
-    unknown = sorted(set(section) - allowed)
+    unknown = sorted(str(key) for key in set(section) - allowed)
     if unknown:
         raise ValueError(f"prompt-pack の {name} に知らない項目があります: {', '.join(unknown)}")
 
@@ -212,8 +215,10 @@ def parse_pack(data: Any, *, source: str = "") -> PromptPack:
         raise ValueError("prompt-pack の target.num（バッジか番号）が空です。")
     if isinstance(num, int) and num < 0:
         raise ValueError(f"prompt-pack の target.num は 0 以上にしてください: {num}")
-    form = target.get("form") or ""
-    if form and form not in _FORMS:
+    form = target.get("form")
+    if form is None:
+        form = ""
+    if form != "" and form not in _FORMS:
         raise ValueError(f"prompt-pack の target.form は {' / '.join(_FORMS)} のどれかにしてください: {form!r}")
 
     scene = _text(data, "scene", _TEXT_LIMITS)
@@ -247,7 +252,9 @@ def parse_pack(data: Any, *, source: str = "") -> PromptPack:
     if placement == "scene" and amount != 1.0:
         raise ValueError("prompt-pack の sc.placement: scene は変形完了（amount 1）だけに対応しています。")
 
-    run = data.get("run") or {}
+    run = data.get("run")
+    if run is None:
+        run = {}
     if not isinstance(run, dict):
         raise ValueError("prompt-pack の run は対応表で書いてください。")
     _reject_unknown(run, _RUN_KEYS, "run")

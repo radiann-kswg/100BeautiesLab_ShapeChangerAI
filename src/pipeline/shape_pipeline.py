@@ -247,10 +247,11 @@ def _print_characters(work_key: str | None) -> None:
               f"\t{dataset.display_name(record)}")
 
 
-def build_parser() -> argparse.ArgumentParser:
+def build_parser(*, allow_abbrev: bool = True) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m src.pipeline.shape_pipeline",
         description="創作キャラクターの形状変化イラストを生成する。",
+        allow_abbrev=allow_abbrev,
     )
     who = parser.add_argument_group("キャラクター")
     who.add_argument("--badge", help="バッジ（例: 57, 2B, EZ1, ENE）。作品コード付き（NTS-57, SAR-EZ1）なら --work は不要。"
@@ -340,7 +341,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--revisions", default="", help="再生成で変えた点（; 区切り）")
     run.add_argument("--retry-of", default="", help="再生成元の実行フォルダー（記録用）")
     run.add_argument("--overrides", default="", help=argparse.SUPPRESS)   # 改稿で上書きした指定（記録用。コネクタが渡す）
-    run.add_argument("--from-pack", default="", metavar="YAML",
+    run.add_argument("--from-pack", metavar="YAML",
                      help="チャットで確定した構図の prompt-pack（docs/usage-prompt-pack.md）からキャラクター・形状・場面を埋める")
     run.add_argument("--pack-meta", default="", help=argparse.SUPPRESS)   # pack の要約（記録用。--from-pack とコネクタが渡す）
     run.add_argument("--out", help="出力ベース（既定 outputs/）")
@@ -538,8 +539,11 @@ def _subject_form(record: dict[str, Any], entry: dict[str, Any], common: str | N
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
-    parser = build_parser()
+    # pack の引数を展開した後は、省略形から別の値で上書きできないようにする。
+    parser = build_parser(allow_abbrev=not _given(argv, "--pack-meta"))
     args = parser.parse_args(argv)
+    if args.from_pack is not None:
+        parser.error("prompt-pack は正式名の --from-pack で指定してください。")
     if args.list_modes or args.list_characters:
         return args
     args.subject_list = []
@@ -594,7 +598,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     return args
 
 
-_PACK_EXCLUSIVE = ("--natural", "--joint", "--subjects", "--states", "--iterate-from", "--quick", "--images", "--name")
+_PACK_EXCLUSIVE = ("--from-pack", "--pack-meta", "--natural", "--joint", "--subjects", "--states",
+                   "--iterate-from", "--quick", "--images", "--ref", "--name")
 
 
 def _given(argv: list[str], flag: str) -> bool:
@@ -612,16 +617,17 @@ def expand_pack(argv: list[str]) -> list[str]:
         value, rest = argv[index + 1], argv[:index] + argv[index + 2:]
     else:
         value, rest = argv[index].split("=", 1)[1], argv[:index] + argv[index + 1:]
-    from .prompt_pack import load_pack
+    from .prompt_pack import PACK_FIELDS, load_pack
 
     try:
         pack = load_pack(value)
     except ValueError as err:
         raise PipelineInputError(str(err)) from err
     clashes = [flag for flag in _PACK_EXCLUSIVE if _given(rest, flag)]
-    clashes += [arg.split("=", 1)[0] for arg in pack.argv() if _given(rest, arg.split("=", 1)[0])]
+    pack_flags = (f"--{field.replace('_', '-')}" for field in PACK_FIELDS)
+    clashes.extend(flag for flag in pack_flags if _given(rest, flag))
     if clashes:
-        raise PipelineInputError(f"--from-pack と一緒に指定できない引数があります: {', '.join(dict.fromkeys(clashes))}"
+        raise PipelineInputError(f"--from-pack と一緒に指定できない引数があります: {', '.join(clashes)}"
                                  "（pack に書くか、pack を使わずに指定してください）")
     return pack.argv() + [f"--pack-meta={pack.meta_json()}"] + rest
 

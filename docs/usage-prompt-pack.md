@@ -50,6 +50,7 @@ notes: "Gemini 試行 2026-12-12 の 1 枚目"
 - `background`・`prompt_additions`・`avoid` は、場面の文の後ろに「背景: …」「補足: …」「描かないもの: …」として足します。合わせて 600 字までです（MCP の `scene` と同じ上限）。
 - SC の `--composition` は showcase / scene の 2 択なので、pack の `composition`（構図の言い回し）は追加の作画指定（`--extra`）に「構図: …」として入れます。場面に溶け込ませたいときは `sc.placement: scene` にします。
 - 知らない項目があると読み込みで止まります。`target`・`sc`・`run` の中も同じです（`run.rough_counts` のような書き間違いで、ラフが黙って既定に戻らないように）。
+- GA と共用する pack でラフ枚数を指定する場合は 2〜5 枚、`style` は 200 字までです。バッジの先頭のゼロは、`"00"` のように引用符で囲んで保持します。
 
 ## 3. 実行
 
@@ -61,9 +62,9 @@ python -m src.pipeline.shape_pipeline --from-pack _ideas/approved/20261212_25-cu
 python -m src.pipeline.shape_pipeline --from-pack _ideas/approved/20261212_25-cube.yaml
 ```
 
-- `--from-pack` は、pack が埋める引数（`--badge`・`--mode`・`--scene` など）と同時に使えません。`--natural`・`--joint`・`--subjects`・`--iterate-from`・`--quick`・`--images`・`--name` とも併用できません。
+- `--from-pack` は、pack が管理する引数（`--badge`・`--mode`・`--scene`・`--rough-count` など）と同時に使えません。pack 内で省略した項目には既定値が使われます。`--natural`・`--joint`・`--subjects`・`--iterate-from`・`--quick`・`--images`・`--ref`・`--name` とも併用できません。pack と一緒に使う CLI オプションは正式名で指定してください。
 - `--state` / `--costume` / `--cues` / `--part` / `--skip-canva` などは、ふだんどおり一緒に指定できます。
-- MCP は `shapechange_generate_character` の `pack` に YAML の本文を渡します（ファイルのパスは受け付けません）。pack にある項目を別に渡すとエラーになります。
+- MCP は `shapechange_generate_character` の `pack` に YAML の本文（4,000 字まで）を渡します。通常の `badge` や `name` による指定も使えます。pack を使う場合は pack が管理する項目の個別指定や、`images`・`quick` との併用がエラーになります。
 
 ## 4. 記録
 
