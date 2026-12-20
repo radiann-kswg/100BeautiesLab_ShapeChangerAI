@@ -11,7 +11,7 @@
 set -euo pipefail
 
 APP_DIR=/opt/shapechanger
-BRANCH="${SHAPECHANGE_BRANCH:-main}"
+BRANCH="${SHAPECHANGE_BRANCH:-master}"
 REPO=https://github.com/radiann-kswg/100BeautiesLab_ShapeChangerAI.git
 # Secret Manager から読む値。Canva は入れない（GeneratorsAI と共有の連携で、Cloud Run が Secret Manager から読む）
 SECRETS="GEMINI_API_KEY OPENAI_API_KEY DRIVE_FOLDER_ID DRIVE_CLIENT_ID DRIVE_CLIENT_SECRET DRIVE_REFRESH_TOKEN"

@@ -1,12 +1,12 @@
 name: Deploy MCP Server to Cloud Run
 
-# main に入った変更を、Cloud Run の shapechanger-ai へ配置する（GeneratorsAI のコネクタと同じ流れ）。
+# master に入った変更を、Cloud Run の shapechanger-ai へ配置する（GeneratorsAI のコネクタと同じ流れ）。
 # 送る内容の組み立てと、配置の設定（環境変数・シークレット・インスタンス）は deploy/deploy_cloud_run.py が持つ。
 # 準備（リポジトリのシークレットと GCP 側の許可）は docs/deploy-cloud-run.md の「GitHub Actions からの配置」。
 
 on:
   push:
-    branches: [main]
+    branches: [master]
     paths:
       - "src/**"
       - "requirements.txt"
