@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from datetime import datetime
@@ -31,7 +32,8 @@ def git_commit(repo: Path) -> str | None:
     try:
         done = subprocess.run(
             ["git", "-C", str(repo), "rev-parse", "HEAD"],
-            capture_output=True, text=True, timeout=10, check=False,
+            # Windows で環境変数を復元した後も、空文字の Git 設定を欠落させずに渡す。
+            env=os.environ.copy(), capture_output=True, text=True, timeout=10, check=False,
         )
     except (OSError, subprocess.SubprocessError):
         return None
