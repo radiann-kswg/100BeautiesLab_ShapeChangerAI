@@ -95,10 +95,10 @@ GeneratorsAI と同じ分け方にする。開発も公開も、このリポジ�
 
 | ブランチ | 役割 |
 | --- | --- |
-| `main` | 公開とデプロイの基準。エージェントは直接コミット・push しない |
+| `master` | 公開とデプロイの基準。エージェントは直接コミット・push しない |
 | `develop` | 開発の統合先。実装、プロンプトや形状の記述の調整、ドキュメントの更新、サブモジュールの追従コミットはここで進める |
 
-- `develop` から `main` への反映は Pull Request で行う。`main` へ直接マージ・push しない。
+- `develop` から `master` への反映は Pull Request で行う。`master` へ直接マージ・push しない。
 - 長くかかる作業は `develop` から `feature/…` や `fix/…` の作業ブランチを切り、終わったら `develop` へ戻す。
 - エージェントは `develop` か作業ブランチにコミットする。push と Pull Request の作成は、ユーザーが依頼したときに行う。
 - `develop` も作業ブランチも、push した時点で公開される。Cloud Run の URL や秘密の値など、公開の場に書かない値はコミットに入れない（[docs/publish.md](docs/publish.md)）。

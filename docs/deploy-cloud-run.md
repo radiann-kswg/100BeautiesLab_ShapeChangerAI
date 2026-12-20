@@ -17,7 +17,7 @@ claude.ai の Web やスマホからコネクタとして使うための配置�
 | 改稿の起点 | 同じバケットの `shapechange/runs/<run_id>/`。実行の `run_meta.json` と完成画像を置く |
 | モデル | VM の `.env` と同じ値を [deploy/deploy_cloud_run.py](../deploy/deploy_cloud_run.py) の `ENV_VARS` に書いている |
 
-配置のしかたは 2 つある。`main` に変更が入ると GitHub Actions が配置する（下の「GitHub Actions からの配置」）。PC からスクリプトで配置することもできる（下の「配置と更新」）。どちらも、送る内容の組み立てと配置の設定は [deploy/deploy_cloud_run.py](../deploy/deploy_cloud_run.py) が決める。イメージの置き場は違い、GitHub Actions は GeneratorsAI と同じ Artifact Registry のリポジトリ（イメージ名 `shapechanger-mcp`）、PC からの配置は `gcloud run deploy --source` が使う `cloud-run-source-deploy` に入る。
+配置のしかたは 2 つある。`master` に変更が入ると GitHub Actions が配置する（下の「GitHub Actions からの配置」）。PC からスクリプトで配置することもできる（下の「配置と更新」）。どちらも、送る内容の組み立てと配置の設定は [deploy/deploy_cloud_run.py](../deploy/deploy_cloud_run.py) が決める。イメージの置き場は違い、GitHub Actions は GeneratorsAI と同じ Artifact Registry のリポジトリ（イメージ名 `shapechanger-mcp`）、PC からの配置は `gcloud run deploy --source` が使う `cloud-run-source-deploy` に入る。
 
 ## 公開範囲について
 
@@ -59,7 +59,7 @@ python deploy/deploy_cloud_run.py                # ビルドして配置する
 
 ## GitHub Actions からの配置
 
-[.github/workflows/deploy-mcp-server.yml](../.github/workflows/deploy-mcp-server.yml) が、`main` への push（`src/`・`requirements*.txt`・`Dockerfile`・`deploy/deploy_cloud_run.py`・ワークフロー自身・2 つのサブモジュールの変更）で動く。GitHub の画面から手動でも実行できる。
+[.github/workflows/deploy-mcp-server.yml](../.github/workflows/deploy-mcp-server.yml) が、`master` への push（`src/`・`requirements*.txt`・`Dockerfile`・`deploy/deploy_cloud_run.py`・ワークフロー自身・2 つのサブモジュールの変更）で動く。GitHub の画面から手動でも実行できる。
 
 1. テストを流す（生成 API は呼ばない）。失敗したら配置しない。
 2. `python deploy/deploy_cloud_run.py --stage-dir <フォルダー>` で、PC からの配置と同じ内容を組み立てる。

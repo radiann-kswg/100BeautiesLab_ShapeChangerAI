@@ -8,7 +8,7 @@ GeneratorsAI の VM と同じ方針で、GCE の VM `generators-ai`（Debian 13�
 
 | 場所 | 内容 |
 | --- | --- |
-| `/opt/shapechanger` | 公開リポジトリ [100BeautiesLab_ShapeChangerAI](https://github.com/radiann-kswg/100BeautiesLab_ShapeChangerAI) の clone（`main`）、`.venv`、`.env`、`outputs/` |
+| `/opt/shapechanger` | 公開リポジトリ [100BeautiesLab_ShapeChangerAI](https://github.com/radiann-kswg/100BeautiesLab_ShapeChangerAI) の clone（`master`）、`.venv`、`.env`、`outputs/` |
 | `/opt/shapechanger/_creations-ai` | キャラクターデータのサブモジュール |
 | `/opt/shapechanger/VRCShader_ShapeChange` | 公開用のシェーダーパッケージのサブモジュール。パイプラインはここの 2 ファイルから寸法を読む |
 
@@ -41,12 +41,12 @@ gcloud compute ssh generators-ai --zone=<ZONE> --command "bash ~/setup_shapechan
 スクリプトが行うこと:
 
 1. git と Python の venv を用意する。
-2. `/opt/shapechanger` へこのリポジトリを HTTPS で clone する。2 回目以降は取得し直して `main` の内容へ合わせる（旧開発用リポジトリとは履歴が別系統なので pull は使わない。VM で追跡ファイルを直接書き換えていた場合、その変更は捨てられる）。続けて 2 つのサブモジュールを取得する。
+2. `/opt/shapechanger` へこのリポジトリを HTTPS で clone する。2 回目以降は取得し直して `master` の内容へ合わせる（旧開発用リポジトリとは履歴が別系統なので pull は使わない。VM で追跡ファイルを直接書き換えていた場合、その変更は捨てられる）。続けて 2 つのサブモジュールを取得する。
 3. `requirements-mcp.txt` を venv に入れる。
 4. `.env` を作り直す。`GEMINI_API_KEY`・`OPENAI_API_KEY`・`DRIVE_*` は Secret Manager の最新版を VM のサービスアカウントで読む（PC を経由しない）。`OUTPUT_SINK=drive`・`MCP_TRANSPORT=stdio` を書き、モデル名などの秘密でない行（`GEMINI_REFERENCE_MODEL`・`SHAPECHANGE_VISION_MODEL`・`OPENAI_IMAGE_QUALITY`・`GCS_BUCKET` など）は既存の `.env` から引き継ぐ。
 5. 生成 API を呼ばない範囲で確かめる（依存の import、`--list-modes`、`--dry-run`）。
 
-VM が使うのは `main` の内容なので、コードやシェーダーの更新は、先に [publish.md](publish.md) の手順で `main` へ反映してから、上のコマンドを実行する。
+VM が使うのは `master` の内容なので、コードやシェーダーの更新は、先に [publish.md](publish.md) の手順で `master` へ反映してから、上のコマンドを実行する。
 
 Canva の値は入れない。VM では Canva 仕上げを省いた結果になる。Canva のリフレッシュトークンは使うたびに入れ替わるので、Cloud Run と VM の両方に同じ連携を持たせると、片方が更新したときにもう片方が失効する。
 

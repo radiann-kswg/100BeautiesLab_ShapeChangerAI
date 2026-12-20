@@ -1,6 +1,6 @@
 # このリポジトリでの開発と公開状態
 
-開発も公開も [100BeautiesLab_ShapeChangerAI](https://github.com/radiann-kswg/100BeautiesLab_ShapeChangerAI) で行う（`develop` → Pull Request → `main`）。VM はこのリポジトリの `main` を HTTPS で clone する（[deploy-vm.md](deploy-vm.md)）。
+開発も公開も [100BeautiesLab_ShapeChangerAI](https://github.com/radiann-kswg/100BeautiesLab_ShapeChangerAI) で行う（`develop` → Pull Request → `master`）。VM はこのリポジトリの `master` を HTTPS で clone する（[deploy-vm.md](deploy-vm.md)）。
 
 このリポジトリは公開（public）。2026-11-26 に GeneratorsAI とともに非公開へ切り替え、2026-11-30 に再公開した。サブモジュール（CreationsAI・CreationsDB・VRCShader_ShapeChange）は、その間も公開のままだった。非公開の間に作ったコミット、Issue、Pull Request、Actions の実行ログも、再公開で公開された。再公開の前に、GitHub 上の全ブランチと Pull Request の履歴、Issue と Pull Request の本文に、秘密の値と Cloud Run の URL が無いことを確かめた。ブランチの役割は [AGENTS.md](../AGENTS.md#git-ブランチ運用) にある。
 
@@ -34,4 +34,4 @@ git remote -v
 
 1. シェーダーの公開リポジトリ [VRCShader_ShapeChange](https://github.com/radiann-kswg/VRCShader_ShapeChange) 側で、開発用リポジトリ（`VRCShader_ShapeChange-Develop`）から配布リストのファイルを写して push する（手順は同リポジトリの README）。
 2. このリポジトリの `develop` でサブモジュール `VRCShader_ShapeChange` を進め、`tests/` を実行してコミットする。寸法の読み取りが止まったら `src/shape/vrc_source.py` をシェーダーの記述に合わせる。
-3. Pull Request で `main` へ反映する。VM を更新する場合は、[deploy-vm.md](deploy-vm.md) の「セットアップと更新」を実行する。
+3. Pull Request で `master` へ反映する。VM を更新する場合は、[deploy-vm.md](deploy-vm.md) の「セットアップと更新」を実行する。
