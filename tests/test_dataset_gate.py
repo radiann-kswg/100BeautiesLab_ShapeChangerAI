@@ -81,6 +81,15 @@ def test_characters_are_found_by_their_index_badge():
             _assert_natural_round_trip(record)
 
 
+def test_badge_omits_a_series_already_in_the_number():
+    # 上流 tests/graph.badge.test.js と同じ例。汎用オートマトンの実際の宣言で確かめる
+    for series, num, badge in (("40", 4001, "4001"), ("40", "40106", "40106"), ("45", "4511", "4511"),
+                               ("74x", "181", "74x181"), ("K155", "ID1", "K155ID1"), ("40", None, "40")):
+        record = {"work_key": "#Works_UnauthedLogica", "db_key": "#DB_PrimaryMobs",
+                  "data": {"Logic": {"LogicSeries": series, "Num": num}}}
+        assert dataset.record_badge(record) == badge
+
+
 def _argv_value(argv: list[str], flag: str) -> str | None:
     return argv[argv.index(flag) + 1] if flag in argv else None
 
