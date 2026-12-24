@@ -267,6 +267,10 @@ def record_badge(record: dict[str, Any]) -> str:
             piece = next((str(row[key["codeFrom"]]).strip() for row in rows
                           if isinstance(row, dict) and str(row.get(key["key"])) == piece
                           and row.get(key["codeFrom"])), piece)
+        # 相手の値がこの要素の値で始まるときは重ねない（系統 "40" + 番号 "4001" → "4001"）
+        other = value_of(key["whenNotPrefixOf"]) if key.get("whenNotPrefixOf") else None
+        if other is not None and str(other).strip().startswith(piece):
+            continue
         parts.append(f"{key.get('prefix', '')}{piece}")
     return str(spec.get("separator", "-")).join(parts)
 
