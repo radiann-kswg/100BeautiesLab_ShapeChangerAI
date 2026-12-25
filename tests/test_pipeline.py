@@ -205,6 +205,8 @@ def test_refused_character_stops_before_generation():
 
 
 def test_extra_references_are_limited_to_reviewed_locations():
+    from PIL import Image
+
     shader_file = next(shapechange_root().rglob("*.hlsl"))  # 検証用の画像は退避済み。置き場所だけで拒否する
     for bad in (str(shader_file), str(_ROOT / "README.md")):
         code, _, err = _run(["--badge", "57", "--mode", "4", "--ref", bad, "--dry-run"])
@@ -215,9 +217,13 @@ def test_extra_references_are_limited_to_reviewed_locations():
         shape_pipeline.references_dir = lambda: Path(tmp)
         try:
             own = Path(tmp) / "own-sketch.png"
-            own.write_bytes(_PNG)
+            Image.new("RGB", (4, 4)).save(own)
             code, out, _ = _run(["--badge", "57", "--mode", "4", "--no-refs", "--ref", str(own), "--dry-run"])
             assert code == 0 and "手元の追加資料" in out
+            # 読めない画像は「参照N」と添付がずれるので、生成前に止める
+            own.write_bytes(b"broken")
+            code, _, err = _run(["--badge", "57", "--mode", "4", "--no-refs", "--ref", str(own), "--dry-run"])
+            assert code == 2 and "画像を読めません" in err
         finally:
             shape_pipeline.references_dir = original
 
