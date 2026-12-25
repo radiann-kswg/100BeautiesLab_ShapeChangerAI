@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import base64
 import json
 import sys
 from pathlib import Path
@@ -411,6 +412,9 @@ def test_fuji_corefolder_reserves_only_eligible_halo_parts():
     from tempfile import TemporaryDirectory
     from unittest.mock import patch
 
+    png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+    )
     key = "#Works_NumberTales"
     prefix = "data/Works_NumberTales/Images/DB_Primary"
     core = [f"{prefix}/corefolder/22/core-{i}.png" for i in range(4)]
@@ -434,7 +438,7 @@ def test_fuji_corefolder_reserves_only_eligible_halo_parts():
         for rel in [*core, halo, other]:
             path = root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.touch()
+            path.write_bytes(png)  # 読めない画像は選ばれない
         with (patch.object(dataset, "manifest_path", return_value=manifest),
               patch.object(dataset, "creations_db_root", return_value=root),
               patch.object(dataset, "group_illustrations", return_value=set())):
@@ -469,6 +473,19 @@ def test_halo_requires_matching_scope_and_index():
             assert dataset._halo_part_paths(record, "corefolder", "") == []
             record["ai_training"]["discouraged"] = True
             assert dataset._halo_part_paths(record, "humanoid", "") == []
+
+
+def test_unreadable_official_image_is_replaced_before_numbering():
+    # 送る直前に外れると「参照N」と添付の番号がずれるので、選ぶ段階で外す
+    izuna = dataset.find_character(badge=57)
+    before = dataset.collect_reference_images(izuna, "humanoid", max_images=2)
+    original = dataset._readable
+    dataset._readable = lambda path, *rest: path != before[0]["path"]
+    try:
+        after = dataset.collect_reference_images(izuna, "humanoid", max_images=2)
+    finally:
+        dataset._readable = original
+    assert after[0]["rel"] == before[1]["rel"] and before[0]["rel"] not in [ref["rel"] for ref in after]
 
 
 if __name__ == "__main__":

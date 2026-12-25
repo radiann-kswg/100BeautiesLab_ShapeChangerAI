@@ -32,7 +32,7 @@
 - GeneratorsAI の VM と同じ方針にする。既存の VM `generators-ai` に相乗りし、使うときだけ起動して、MCP クライアントから SSH 越しの stdio でつなぐ。公開ポート・Caddy・DNS・固定 IP は使わない。
 - 当初の案（同じ VM に systemd と Caddy で常駐させ、サブドメインで公開する）は見送った。決めた時点で、GeneratorsAI の公開コネクタは Cloud Run へ移っており、VM は停止中で固定 IP も無かった。当初の案のために用意した systemd ユニットと Caddy の設定は、一度も動かさないまま 2026-11-18 に削除した。
 - VM の操作は、ラジアンの PC の gcloud でエージェントが行う。
-- コードは、VM に置いた読み取り専用のデプロイキーで GitHub から clone する。VM が使うブランチは `main`（PR #1 のマージ後に `develop` から切り替えた）。 2026-11-19 に、公開リポジトリを HTTPS で clone する形へ変えた（下の「公開リポジトリへの移管」）。
+- コードは、VM に置いた読み取り専用のデプロイキーで GitHub から clone する。VM が使うブランチは `main`（現 `master`。PR #1 のマージ後に `develop` から切り替えた）。 2026-11-19 に、公開リポジトリを HTTPS で clone する形へ変えた（下の「公開リポジトリへの移管」）。
 - `.env` の秘密の値は Secret Manager から VM が直接読む。PC の `.env` にある `DRIVE_*` は削除済みの OAuth クライアントの値で、使えない。
 
 **公開コネクタ**（2026-11-18 決定。手順は [deploy-cloud-run.md](deploy-cloud-run.md)）
@@ -43,7 +43,7 @@
 
 **進め方**
 
-- 2026-11-18 に作業ブランチ `shape-pipeline` を `main` へマージした。以後は [Git ブランチ運用](../AGENTS.md#git-ブランチ運用) のとおり `develop` で進め、`main` へは Pull Request で反映する。
+- 2026-11-18 に作業ブランチ `shape-pipeline` を `main`（現 `master`）へマージした。以後は [Git ブランチ運用](../AGENTS.md#git-ブランチ運用) のとおり `develop` で進め、`master` へは Pull Request で反映する。
 - エージェントは区切りごとにコミットする。push と Pull Request の作成は、ラジアンが依頼したときに行う。
 
 ## 公開リポジトリへの移管（2026-11-19 決定）
@@ -53,7 +53,7 @@
 | 項目 | 決定 |
 | --- | --- |
 | 公開の形 | GitHub は非公開リポジトリの一部のブランチだけを公開できないので、新しい公開リポジトリを作る。それまでの非公開リポジトリは開発用に残す |
-| リポジトリの名前 | 公開リポジトリが元の名前を引き継ぐ（`100BeautiesLab_ShapeChangerAI` と `VRCShader_ShapeChange`）。開発用は末尾に `-Develop` を付ける（`100BeautiesLab_ShapeChangerAI-Develop` と `VRCShader_ShapeChange-Develop`）。どちらも、開発側の履歴を持たない `public` ブランチを公開側の `main` へ push する |
+| リポジトリの名前 | 公開リポジトリが元の名前を引き継ぐ（`100BeautiesLab_ShapeChangerAI` と `VRCShader_ShapeChange`）。開発用は末尾に `-Develop` を付ける（`100BeautiesLab_ShapeChangerAI-Develop` と `VRCShader_ShapeChange-Develop`）。どちらも、開発側の履歴を持たない `public` ブランチを公開側の `main`（このリポジトリは現 `master`）へ push する |
 | 公開までの順序 | 公開リポジトリは非公開で作り、ラジアンが中身を確かめてから公開へ切り替える |
 | ライセンス | このリポジトリは GeneratorsAI と同じ CC BY-NC 4.0（[LICENCE.md](../LICENCE.md)）。シェーダーは MIT License |
 | シェーダーの公開範囲 | 開発側の配布リスト（`Tools > ShapeChange > Export Shader Only`）にあるファイルだけ。VCC / ALCOM から入れられる VPM パッケージ（`net.numbertales-radiann.shapechange`）にする |
@@ -64,7 +64,7 @@
 
 ### 公開と切り替えで確かめたこと（2026-11-19）
 
-- 2 つの公開リポジトリを公開へ切り替えた。どちらもブランチは `main` だけで、資格情報なしで取得できる。開発用の 2 つは非公開のまま。
+- 2 つの公開リポジトリを公開へ切り替えた。この時点ではどちらもブランチは `main` だけで（このリポジトリは、のちに `master` へ移管）、資格情報なしで取得できる。開発用の 2 つは非公開のまま。
 - シェーダー: Release ワークフローが 1.0.0 のリリースと VPM のリスティングを作った。リスティングは `https://radiann-kswg.github.io/VRCShader_ShapeChange/index.json`。そこに書かれた URL から zip を取得でき、SHA-256 が一致した。公開前に、アバターの無い Unity 2022.3.22f1 のプロジェクトへ lilToon 2.4.1 とパッケージを入れ、12 シェーダーがエラーなしでコンパイルできることを確かめた。
 - VM: `deploy/setup_vm.sh` で公開リポジトリ（`6531ae7`）へ切り替わり、2 つのサブモジュールの取得と自己チェックが通った。シェーダーのサブモジュールにモデルや画像のファイルは無い。14(トヨ) の膨体の `--dry-run` は、PC と同じプロンプトになった。
 - Drive: VM からトークンを更新できた。保存先フォルダーの情報は、この資格情報の権限（`drive.file`）では読めない（404 が返る）ので、書き込めるかどうかは生成して確かめる必要がある。
@@ -73,7 +73,7 @@
 
 - [x] 切り替え後の VM での生成と Drive への保存（2026-11-19）。VM の上で、コネクタのツールと同じ処理（`tools.submit("generate_character", …)`）を直接呼び、14(トヨ) の膨体を 5 段階で生成した（実行 `20261119_044146_gemini_mode03_NumberTales-14`、画像生成 7 回、約 1 分 45 秒）。完成画像 1 枚が、保存先フォルダーに `shapechange_20261119_044146_gemini_mode03_NumberTales-14__stage5_final_mode03_NumberTales-14_01.jpg` として入った。SSH 越しの MCP の通信は、この確認では通していない。
 - [ ] VCC / ALCOM にリスティングを追加してパッケージを入れる操作と、実際のアバターでのセットアップ。
-- [ ] `develop` から `main` への反映（このリポジトリの Pull Request で行う）。
+- [ ] `develop` から `master` への反映（このリポジトリの Pull Request で行う）。
 
 ### 開発もこのリポジトリへ移した（2026-11-19）
 
@@ -246,7 +246,7 @@
 | 合同の物品化 | キャラクターごとに `mode` か `object` を選び、混ぜてよい（`--joint 26:ベッド,63:4`、細かい指定は `--subjects`）。変形先の参考は 1 体につき 1 枚（`subject` に何体目か） | #13 |
 | 合同の場面 | 合同でも `composition: scene` を使える。場面に置くのは全員の清書だけで、1 体ずつのラフは場面なしで描く。`cues` は合同では対応しない | #13 |
 | 自然文 | 物品化・`parts`・`expression`・`tail_layout` も読み取る | #15 |
-| 進め方 | 作業ブランチで実装し、`develop` から `main` への Pull Request を作る。Copilot のレビューに対応し、マージと Cloud Run への配置の確認まで、エージェントが行う | — |
+| 進め方 | 作業ブランチで実装し、`develop` から `master` への Pull Request を作る。Copilot のレビューに対応し、マージと Cloud Run への配置の確認まで、エージェントが行う | — |
 
 ## OpenAI の画像モデルとの併用（2026-11-25）
 
@@ -280,7 +280,7 @@ GeneratorsAI の Stage 4 は、軽い指摘をラフを起点にした GPT Image
 - [x] HTTP での公開（2026-11-18）。Cloud Run の `shapechanger-ai` に配置した。OAuth の登録・認可・トークン取得を経て、ツール一覧（10 件）、形状一覧（16 件）、キャラクター一覧を取得できることを確かめた。
 - [ ] Cloud Run からの生成と Drive 保存の確認。課金を伴うため、配置の時点では行っていない。同じ資格情報での Drive 保存は VM で確認済み。
 - [x] claude.ai へのコネクタの登録（2026-11-18、ラジアンが登録）。
-- [x] GitHub Actions からの自動デプロイ（2026-11-21）。`main` への push で、テスト → 組み立て → イメージのビルド → 配置を行う。手順と準備は [deploy-cloud-run.md](deploy-cloud-run.md) の「GitHub Actions からの配置」。リポジトリのシークレットと GCP 側の許可を入れるまでは動かない。
+- [x] GitHub Actions からの自動デプロイ（2026-11-21）。`master` への push で、テスト → 組み立て → イメージのビルド → 配置を行う。手順と準備は [deploy-cloud-run.md](deploy-cloud-run.md) の「GitHub Actions からの配置」。リポジトリのシークレットと GCP 側の許可を入れるまでは動かない。
 - [ ] 中間画像の置き場。Cloud Run は GCS（GeneratorsAI と共用のバケットの `shapechange/`）へ置く設定にしたが、生成を伴うため未確認。VM の `.env` には `GCS_BUCKET` を入れていないので、VM では Stage 3/4 の画像が `outputs/` に残るだけで、クライアントからは見えない。
 - [ ] ShapeChangerAI 用の Canva 連携の作成。アクセストークンを取得・更新する仕組みは、GeneratorsAI と同じ方法で 2026-11-19 に入れた（`python -m src.tools.refresh_canva_token` と `shapechange_refresh_canva_token`。手順は [src/README.md](../src/README.md) の「Canva の連携」）。連携がまだ無いので、書き出しもトークンのやり取りも、偽の API でしか確かめていない。
 - [x] シェーダー調整後の `src/shape/mode_descriptions.json` の見直し（2026-11-18）。寸法の読み取り結果は調整前と同じ。言葉は、膨体とコインの「形を保つ耳・尾」、上面顔円柱の顔、板・反物の顔（頭も同じ幅まで横に広がる）を直した。この記述での本番生成はまだ行っていない。

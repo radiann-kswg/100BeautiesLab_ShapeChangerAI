@@ -26,7 +26,8 @@ DEFAULT_MODEL = "gpt-image-2.6-sunburst"
 
 _SIZES = {"1:1": "1024x1024", "3:2": "1536x1024", "2:3": "1024x1536"}
 _QUALITY_ALIASES = {"standard": "medium", "hd": "high"}  # DALL-E 時代の値を読み替える
-_SUFFIX = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif"}
+_SUFFIX = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}
+_MAX_EDIT_IMAGES = 16
 
 
 def resolve_model() -> str:
@@ -42,6 +43,9 @@ def generate_images(
     aspect: str = "1:1",
     count: int = 1,
 ) -> GenerationResult:
+    if len(references) > _MAX_EDIT_IMAGES:
+        raise ProviderError(f"OpenAI の編集に添付できる画像は合計 {_MAX_EDIT_IMAGES} 枚までです。")
+    loaded = load_references(references, require_all=True)
     try:
         from openai import OpenAI
     except ImportError as err:
@@ -55,7 +59,7 @@ def generate_images(
         kwargs["quality"] = _QUALITY_ALIASES.get(quality, quality)
 
     images: list[BytesIO] = []
-    for ref, data, mime in load_references(references):
+    for ref, data, mime in loaded:
         buffer = BytesIO(data)
         buffer.name = Path(ref["path"]).stem + _SUFFIX.get(mime, ".png")
         images.append(buffer)

@@ -57,6 +57,7 @@ def generate_images(
     aspect: str = "1:1",
     count: int = 1,
 ) -> GenerationResult:
+    loaded = load_references(references, require_all=True)
     try:
         from google import genai
         from google.genai import types
@@ -67,7 +68,7 @@ def generate_images(
     model = resolve_model()
     contents: list[Any] = [types.Part.from_text(text=prompt)]
     attached = 0
-    for ref, data, mime in load_references(references):
+    for ref, data, mime in loaded:
         attached += 1
         contents.append(types.Part.from_text(text=f"[参照{attached}: {ref['role']}]"))
         contents.append(types.Part.from_bytes(data=data, mime_type=mime))
