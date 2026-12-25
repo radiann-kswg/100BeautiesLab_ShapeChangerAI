@@ -716,6 +716,8 @@ def build_plan(args: argparse.Namespace, argv: list[str] | None = None, *,
                 raise ValueError("役割 object（変形先の参考）の画像は、物品化するキャラクターのものだけ使えます"
                                  + ("（合同では subject に何体目かを書く）。" if joint else "（--object のとき）。"))
         if iterate_image and not any(image["kind"] == "base" for image in images):
+            if load_reference_bytes(iterate_image, max_side=reference_max_side()) is None:
+                raise ValueError(f"--iterate-from の画像を読めません: {args.iterate_from}")
             base = _base_reference(iterate_image)               # 役割 base の画像があれば、そちらを起点にする
             if any(image["kind"] == "markup" for image in images):
                 base["stages"] = input_images.without_final(base["stages"])

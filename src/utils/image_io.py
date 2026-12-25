@@ -43,15 +43,14 @@ def load_reference_bytes(path: str | Path, max_side: int = 2048) -> tuple[bytes,
     公式のキャラデザ表には 9000px 級の画像があり、そのまま添付すると API の
     上限を超える。画像として読めないファイルは None を返す（呼び出し側でスキップ）。
     """
-    raw = Path(path).read_bytes()
-    detected = detect_image_format(raw[:16])
     try:
+        raw = Path(path).read_bytes()
         from PIL import Image
-    except ImportError:
-        return (raw, detected[1]) if detected else None
-    try:
+
+        detected = detect_image_format(raw[:16])
         with Image.open(BytesIO(raw)) as image:
-            if detected and max(image.size) <= max_side:
+            if detected and detected[1] in {"image/png", "image/jpeg", "image/webp"} and max(image.size) <= max_side:
+                image.load()
                 return raw, detected[1]
             image.thumbnail((max_side, max_side))
             buffer = BytesIO()
