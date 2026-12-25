@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import base64
 import contextlib
 import io
 import json
@@ -29,7 +30,9 @@ from src.utils import content_policy  # noqa: E402
 # ガイドラインの禁止事項（生成前の判定など）は tests/test_content_policy.py で確かめる。ここでは上流に宣言が無い版として流す
 content_policy.load = lambda: None
 
-_PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+)
 _JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 32
 
 
@@ -205,6 +208,8 @@ def test_refused_character_stops_before_generation():
 
 
 def test_extra_references_are_limited_to_reviewed_locations():
+    from PIL import Image
+
     shader_file = next(shapechange_root().rglob("*.hlsl"))  # 検証用の画像は退避済み。置き場所だけで拒否する
     for bad in (str(shader_file), str(_ROOT / "README.md")):
         code, _, err = _run(["--badge", "57", "--mode", "4", "--ref", bad, "--dry-run"])
@@ -215,9 +220,13 @@ def test_extra_references_are_limited_to_reviewed_locations():
         shape_pipeline.references_dir = lambda: Path(tmp)
         try:
             own = Path(tmp) / "own-sketch.png"
-            own.write_bytes(_PNG)
+            Image.new("RGB", (4, 4)).save(own)
             code, out, _ = _run(["--badge", "57", "--mode", "4", "--no-refs", "--ref", str(own), "--dry-run"])
             assert code == 0 and "手元の追加資料" in out
+            # 読めない画像は「参照N」と添付がずれるので、生成前に止める
+            own.write_bytes(b"broken")
+            code, _, err = _run(["--badge", "57", "--mode", "4", "--no-refs", "--ref", str(own), "--dry-run"])
+            assert code == 2 and "画像を読めません" in err
         finally:
             shape_pipeline.references_dir = original
 
@@ -1077,6 +1086,14 @@ def test_iterate_starts_from_a_previous_result_and_records_the_link():
     assert Path(rough_call["references"][0]["path"]).name == "mode04_NumberTales-57_01.png"
     assert "尾を 7 本そろえる" in rough_call["prompt"] and "構図と良い点を引き継ぎ" in rough_call["prompt"]
     assert outside[0] == 2                       # outputs/ の外の画像は起点にできない
+
+
+def test_iterate_rejects_a_corrupt_starting_image():
+    with tempfile.TemporaryDirectory() as tmp:
+        rough = Path(tmp) / "broken.png"
+        rough.write_bytes(b"not an image")
+        code, _, error = _run(["--badge", "57", "--mode", "4", "--out", tmp, "--iterate-from", str(rough), "--dry-run"])
+    assert code == 2 and "--iterate-from の画像を読めません" in error
 
 
 def test_state_and_costume_reach_the_prompt_and_the_inspection():

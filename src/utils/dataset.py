@@ -13,9 +13,12 @@ import json
 import os
 import re
 from pathlib import Path
+from stat import S_ISREG
 from typing import Any, Iterator
 
+from .image_io import load_reference_bytes
 from .paths import project_root
+from .provider import reference_max_side
 
 FORMS = ("humanoid", "corefolder")
 
@@ -758,6 +761,12 @@ def _halo_part_paths(record: dict[str, Any], form: str | None, state: str) -> li
             if rel.startswith(prefix) and Path(rel).stem.casefold() in names]
 
 
+@functools.lru_cache(maxsize=512)
+def _readable(path: Path, mtime_ns: int, max_side: int) -> bool:
+    """公式画像を選ぶ前に、生成プロバイダーと同じ条件で読み込み可否を確かめる。"""
+    return load_reference_bytes(path, max_side=max_side) is not None
+
+
 def collect_reference_images(
     record: dict[str, Any], form: str | None, max_images: int = 4, state: str = ""
 ) -> list[dict[str, Any]]:
@@ -816,13 +825,24 @@ def collect_reference_images(
     seen: set[Path] = set()
     refs: list[dict[str, Any]] = []
     group: list[dict[str, Any]] = []
+    max_side = reference_max_side()
     for rel in candidates:
         if not isinstance(rel, str) or not rel:
             continue
         path = (creations_db_root() / rel).resolve()
-        if path in seen or data_root not in path.parents or not path.is_file():
+        if path in seen or data_root not in path.parents:
             continue
         seen.add(path)
+        try:
+            info = path.stat()
+        except OSError:
+            continue
+        if not S_ISREG(info.st_mode):
+            continue
+        if not _readable(path, info.st_mtime_ns, max_side):
+            # 送る直前に外すと、プロンプトの「参照N」と実際の添付の番号がずれる
+            print(f"[WARN] 公式画像を読めないため参照に使いません: {rel}")
+            continue
         rel = rel.replace("\\", "/")
         if rel in shared:
             group.append({"path": path, "rel": rel, "official": True, "role":

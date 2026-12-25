@@ -107,6 +107,54 @@ def test_unreadable_reference_is_dropped_with_a_warning():
     assert [ref["rel"] for ref, _, _ in loaded] == ["ref.png"] and "broken.png" in out.getvalue()
 
 
+def test_unreadable_reference_stops_an_image_request_with_numbered_references():
+    from src.gemini import generate as gemini
+    from src.openai import generate as openai
+
+    calls: list = []
+    fakes = {"openai": _fake_openai(calls), **_fake_genai(calls, [_PNG])}
+    with tempfile.TemporaryDirectory() as tmp, patch.dict(sys.modules, fakes), _Env(
+        OPENAI_API_KEY="test-key", GEMINI_API_KEY="test-key"
+    ):
+        folder = Path(tmp)
+        gone = folder / "missing.png"
+        references = [{"path": gone, "rel": gone.name, "role": "修正対象のラフ"}, *_reference(folder)]
+        for provider in (openai, gemini):
+            try:
+                provider.generate_images("参照1を直す", references=references, out_dir=folder, stem="a")
+            except ProviderError as err:
+                assert gone.name in str(err)
+            else:
+                raise AssertionError("参照1が欠けた状態で画像APIへ進んだ")
+    assert calls == []
+
+
+def test_reference_loader_rejects_truncated_pixels_and_unreadable_files():
+    from PIL import Image
+    from src.utils.image_io import load_reference_bytes
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "truncated.png"
+        Image.new("RGB", (16, 16), "red").save(path)
+        path.write_bytes(path.read_bytes()[:52])
+        assert load_reference_bytes(path) is None
+        with patch.object(Path, "read_bytes", side_effect=PermissionError("denied")):
+            assert load_reference_bytes(path) is None
+
+
+def test_openai_rejects_more_than_16_attachments_before_calling_the_sdk():
+    from src.openai import generate as provider
+
+    with tempfile.TemporaryDirectory() as tmp, patch.dict(sys.modules, {"openai": _fake_openai([])}):
+        folder = Path(tmp)
+        try:
+            provider.generate_images("p", references=_reference(folder) * 17, out_dir=folder, stem="a")
+        except ProviderError as err:
+            assert "16 枚まで" in str(err)
+        else:
+            raise AssertionError("OpenAI の添付上限を超えた")
+
+
 def test_vision_asks_once_more_after_a_refusal():
     # #25 の 6: 2026-11-26 に gpt-4o が検査と数え上げを断った。何の検査かを書き添えて 1 回だけ聞き直す
     from src.openai import vision

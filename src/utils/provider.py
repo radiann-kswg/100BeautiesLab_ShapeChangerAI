@@ -32,8 +32,10 @@ class GenerationResult:
     api_mode: str
 
 
-def load_references(references: list[dict[str, Any]]) -> list[tuple[dict[str, Any], bytes, str]]:
-    """参照画像を (参照, バイト列, MIME) で読む。読めない画像は知らせたうえで外す。"""
+def load_references(
+    references: list[dict[str, Any]], *, require_all: bool = False
+) -> list[tuple[dict[str, Any], bytes, str]]:
+    """参照画像を読む。採番済みの生成指示に使う場合は、1枚でも読めなければ中止する。"""
     loaded: list[tuple[dict[str, Any], bytes, str]] = []
     max_side = reference_max_side()
     for ref in references:
@@ -41,6 +43,8 @@ def load_references(references: list[dict[str, Any]]) -> list[tuple[dict[str, An
         if result is None:
             if ref.get("required"):
                 raise ProviderError(f"部分修正の起点画像を読めません: {ref['rel']}")
+            if require_all:
+                raise ProviderError(f"添付する参照画像を読めません: {ref['rel']}")
             print(f"[WARN] 参照画像を読めないため添付しません: {ref['rel']}")
             continue
         loaded.append((ref, result[0], result[1]))

@@ -53,8 +53,9 @@ from ..shape.objects import FACE_CHOICES, PARTS, apply_details, build_object_spe
 from ..shape.vrc_source import MODE_COUNT, ShaderSource, ShapeSourceError, load_shader_source, shapechange_root
 from ..openai.vision import retries as vision_retries
 from ..utils import content_policy, dataset
+from ..utils.image_io import load_reference_bytes
 from ..utils.paths import build_run_dir, default_output_base, git_commit, project_root, references_dir
-from ..utils.provider import GenerationResult, ProviderError
+from ..utils.provider import GenerationResult, ProviderError, reference_max_side
 from ..utils.run_log import finalize_run_logs, initialize_run_logs
 from . import input_images
 from .correction_generator import (
@@ -196,6 +197,8 @@ def resolve_extra_references(paths: list[str], output_base: Path) -> list[dict[s
     refs: list[dict[str, Any]] = []
     for raw in paths:
         path = _locate(raw, output_base)
+        if load_reference_bytes(path, max_side=reference_max_side()) is None:   # 送る直前に外れると、プロンプトの「参照N」と添付がずれる
+            raise ValueError(f"--ref の画像を読めません: {raw}")
         if path.is_relative_to(output_base.resolve()):
             refs.append(_base_reference(path))
         else:
@@ -713,6 +716,8 @@ def build_plan(args: argparse.Namespace, argv: list[str] | None = None, *,
                 raise ValueError("役割 object（変形先の参考）の画像は、物品化するキャラクターのものだけ使えます"
                                  + ("（合同では subject に何体目かを書く）。" if joint else "（--object のとき）。"))
         if iterate_image and not any(image["kind"] == "base" for image in images):
+            if load_reference_bytes(iterate_image, max_side=reference_max_side()) is None:
+                raise ValueError(f"--iterate-from の画像を読めません: {args.iterate_from}")
             base = _base_reference(iterate_image)               # 役割 base の画像があれば、そちらを起点にする
             if any(image["kind"] == "markup" for image in images):
                 base["stages"] = input_images.without_final(base["stages"])
