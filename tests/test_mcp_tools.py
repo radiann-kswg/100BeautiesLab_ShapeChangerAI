@@ -93,6 +93,15 @@ def test_connector_accepts_all_seven_supported_input_image_roles():
         raise AssertionError("7 枚を超える入力画像を受け付けた")
 
 
+def test_connector_defaults_to_openai_in_every_input():
+    from src.mcp_server import server
+
+    models = [model for model in vars(server).values()
+              if isinstance(model, type) and "provider" in getattr(model, "model_fields", {})]
+    assert {server.GenerateCharacterInput, server.GenerateJointInput, server.GenerateFromNaturalInput} <= set(models)
+    assert {model.model_fields["provider"].default for model in models} == {"openai"}
+
+
 def test_job_runs_the_pipeline_and_publishes_the_finals():
     with tempfile.TemporaryDirectory() as tmp, _outputs(tmp):
         def pipeline(argv, **hooks):
@@ -172,6 +181,31 @@ def test_iterating_quick_run_removes_quick_flag():
     assert "--tripo-check" not in argv      # 課金を伴う確認は、前回の指定を引き継がない
     assert again.count("--tripo-check") == 1
     assert argv[:2] == ["--badge=57", "--mode=4"]
+
+
+def test_iterating_a_mixed_run_moves_to_openai_and_records_it():
+    parse = shape_pipeline.build_parser().parse_args
+    with tempfile.TemporaryDirectory() as tmp, _outputs(tmp):
+        cases = (
+            (["--provider=mixed"], None, "mixed", "openai"),
+            (["--provider", "mixed"], None, "mixed", "openai"),
+            (["--provider=gemini"], None, "gemini", "gemini"),
+            (["--provider=openai"], None, "openai", "openai"),
+            ([], "mixed", "mixed", "openai"),
+            ([], "gemini", "gemini", "gemini"),
+            ([], "openai", "openai", "openai"),
+        )
+        for given, service, before, expected in cases:
+            run_dir = Path(tmp) / "earlier"
+            run_dir.mkdir(exist_ok=True)
+            (run_dir / "run_meta.json").write_text(
+                json.dumps({"service": service, "argv": ["--badge=57", *given, "--mode=4"]}), encoding="utf-8")
+            args = parse(tools.iterate_argv("earlier", ["顔を大きく"], {}, {"arms": "hide"}))
+            record = json.loads(args.overrides)
+            assert args.provider == expected and args.badge == "57" and args.mode is not None
+            assert "arms" in record                      # ほかの上書きの記録と並べて残す
+            assert record.get("provider") == (
+                {"before": "mixed", "after": "openai"} if before == "mixed" else None)
 
 
 def test_remote_names_keep_joint_character_directories():

@@ -162,24 +162,36 @@ def iterate_argv(run_id: str, revisions: list[str], overrides: dict[str, Any],
     前回の入力画像・変更点・単発の指定は引き継がない（前回の起点や赤入れは、前回の絵に対するもの）。
     許可（``overrides["permits"]``）は、None なら前回のまま引き継ぎ、リストなら入れ替え、[] なら外す。
     ``changes`` / ``subject_changes`` は描き方の指定の上書き（:func:`apply_changes`）。上書きは ``--overrides`` で記録する。
+    前回の画像モデルが ``mixed``（2026-12-31 までの既定）なら ``openai`` に読み替え、同じ記録に残す。
     """
     name = Path(run_id).name
     meta_file = default_output_base() / name / "run_meta.json"
     if not meta_file.is_file() and not (_keeps_runs_remotely()
                                         and output_sink.restore_run(name, default_output_base())):
         raise ValueError(f"実行 {run_id} が見つかりません。shapechange_list_runs で確認してください。")
-    previous = json.loads(meta_file.read_text(encoding="utf-8")).get("argv") or []
+    meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    previous = meta.get("argv") or []
     if not previous:
         raise ValueError(f"実行 {run_id} には元の指定が記録されていないため、改稿の起点にできません。")
     # --tripo-check は課金を伴うので、前回の指定を黙って引き継がない（毎回 tripo_check で選ぶ）
     previous = _without(previous, flags=("--quick", "--dry-run", "--tripo-check", "--no-tripo-check"),
                         options=("--images", "--iterate-from", "--revisions", "--retry-of", "--overrides"))
     previous, record = apply_changes(previous, changes or {}, subject_changes)
+    # CLI で --provider が省略された実行も、現在の既定値ではなく当時の送り先を使う。
+    parsed = shape_pipeline.build_parser().parse_known_args(previous)[0]
+    provider = meta.get("service")
+    if provider not in shape_pipeline.PROVIDERS:
+        provider = parsed.provider
+    target_provider = "openai" if provider == "mixed" else provider
+    if target_provider != provider:
+        record["provider"] = {"before": provider, "after": target_provider}
+    if target_provider != provider or target_provider != parsed.provider:
+        previous = _without(previous, flags=(), options=("--provider",)) + [f"--provider={target_provider}"]
     # 許可は、省けば前回のものをそのまま引き継ぎ（対象もそのまま。範囲を広げない）、渡せば入れ替える。[] は明示の解除
     overrides = dict(overrides)
     permits = overrides.pop("permits", None)
     if permits is not None:
-        before = list(shape_pipeline.build_parser().parse_known_args(previous)[0].permit)
+        before = list(parsed.permit)
         previous = _without(previous, flags=(), options=("--permit",))
         overrides["permits"] = permits
         if sorted(before) != sorted(permits):
