@@ -235,6 +235,23 @@ def _db_json(rel: str) -> Any:
         return None
 
 
+def resolve_index_def(types: dict[str, Any], db_key: Any) -> dict[str, Any]:
+    """作品別 ``db_type.json`` から、その DB に当てる ``$IndexDef`` 宣言を選ぶ。無ければ空の辞書。
+
+    上流 ``lib/graph/graph-model.js`` の ``resolveIndexDef()`` と同じ順: DB 名の完全一致
+    （``$IndexDef_Mobs7274``）→ 末尾 ``*`` の接頭辞のうち最長のもの（``$IndexDef_Mobs*``）→ 作品既定（``$IndexDef``）。
+    """
+    suffix = re.sub(r"^#?(DB|Ref|Loc)_", "", str(db_key or "").strip(), flags=re.IGNORECASE)
+    suffix = suffix[:1].upper() + suffix[1:]
+    names = [suffix] + [suffix[:i] + "*" for i in range(len(suffix), 0, -1)] if suffix else []
+    for name in names:
+        scoped = types.get("$IndexDef_" + name)
+        if isinstance(scoped, dict):
+            return scoped
+    default = types.get("$IndexDef")
+    return default if isinstance(default, dict) else {}
+
+
 def record_badge(record: dict[str, Any]) -> str:
     """インデックスバッジの本体（"57" / "2B" / "EZ1" / "ENE"）。宣言を読めなければ空文字。
 
@@ -244,8 +261,7 @@ def record_badge(record: dict[str, Any]) -> str:
     work_dir = str(record.get("work_key") or "").lstrip("#")
     data = record.get("data") or {}
     types = _db_json(f"{work_dir}/DataBases/db_type.json") or {}
-    index_def = (types.get("$IndexDef_" + str(record.get("db_key") or "").removeprefix("#DB_"))
-                 or types.get("$IndexDef") or {})
+    index_def = resolve_index_def(types, record.get("db_key"))
     root, subs = index_def.get("hashTag"), index_def.get("$type")
     pairs = (data.get(root) if isinstance(subs, list) else {root: data.get(root)}) or {}
     spec = index_def.get("$badge") or {}

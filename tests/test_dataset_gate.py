@@ -91,6 +91,18 @@ def test_badge_omits_a_series_already_in_the_number():
         assert dataset.record_badge(record) == badge
 
 
+def test_index_def_is_chosen_by_exact_name_then_longest_prefix_then_work_default():
+    # 上流 lib/graph/graph-model.js の resolveIndexDef() と同じ順（宣言順には依らない）
+    types = {"$IndexDef": {"hashTag": "Model"}, "$IndexDef_Mobs*": {"hashTag": "Logic"},
+             "$IndexDef_Mobs72*": {"hashTag": "Logic72"}, "$IndexDef_Mobs755": {"hashTag": "Logic755"},
+             "$IndexDef_*": {"hashTag": "Never"}}
+    for db_key, root in (("#DB_Mobs755", "Logic755"), ("#DB_Mobs7274", "Logic72"), ("#DB_Mobs", "Logic"),
+                         ("#DB_MobsX", "Logic"), ("#DB_PrimaryMobs", "Model"), ("#DB_Primary", "Model"),
+                         (None, "Model")):
+        assert dataset.resolve_index_def(types, db_key)["hashTag"] == root, db_key
+    assert dataset.resolve_index_def({}, "#DB_Primary") == {}
+
+
 def _argv_value(argv: list[str], flag: str) -> str | None:
     return argv[argv.index(flag) + 1] if flag in argv else None
 
