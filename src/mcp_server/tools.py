@@ -169,22 +169,28 @@ def iterate_argv(run_id: str, revisions: list[str], overrides: dict[str, Any],
     if not meta_file.is_file() and not (_keeps_runs_remotely()
                                         and output_sink.restore_run(name, default_output_base())):
         raise ValueError(f"実行 {run_id} が見つかりません。shapechange_list_runs で確認してください。")
-    previous = json.loads(meta_file.read_text(encoding="utf-8")).get("argv") or []
+    meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    previous = meta.get("argv") or []
     if not previous:
         raise ValueError(f"実行 {run_id} には元の指定が記録されていないため、改稿の起点にできません。")
     # --tripo-check は課金を伴うので、前回の指定を黙って引き継がない（毎回 tripo_check で選ぶ）
     previous = _without(previous, flags=("--quick", "--dry-run", "--tripo-check", "--no-tripo-check"),
                         options=("--images", "--iterate-from", "--revisions", "--retry-of", "--overrides"))
     previous, record = apply_changes(previous, changes or {}, subject_changes)
-    # 以前の既定で付いた mixed と、選んで付けた mixed は、記録からは見分けられない。どちらも今の既定に寄せる
-    if shape_pipeline.build_parser().parse_known_args(previous)[0].provider == "mixed":
-        previous = _without(previous, flags=(), options=("--provider",)) + ["--provider=openai"]
+    # CLI で --provider が省略された実行も、現在の既定値ではなく当時の送り先を使う。
+    parsed = shape_pipeline.build_parser().parse_known_args(previous)[0]
+    provider = meta.get("service")
+    if provider not in shape_pipeline.PROVIDERS:
+        provider = parsed.provider
+    if provider == "mixed":
         record["provider"] = {"before": "mixed", "after": "openai"}
+        provider = "openai"
+    previous = _without(previous, flags=(), options=("--provider",)) + [f"--provider={provider}"]
     # 許可は、省けば前回のものをそのまま引き継ぎ（対象もそのまま。範囲を広げない）、渡せば入れ替える。[] は明示の解除
     overrides = dict(overrides)
     permits = overrides.pop("permits", None)
     if permits is not None:
-        before = list(shape_pipeline.build_parser().parse_known_args(previous)[0].permit)
+        before = list(parsed.permit)
         previous = _without(previous, flags=(), options=("--permit",))
         overrides["permits"] = permits
         if sorted(before) != sorted(permits):
