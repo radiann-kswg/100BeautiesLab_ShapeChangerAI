@@ -182,10 +182,11 @@ def iterate_argv(run_id: str, revisions: list[str], overrides: dict[str, Any],
     provider = meta.get("service")
     if provider not in shape_pipeline.PROVIDERS:
         provider = parsed.provider
-    if provider == "mixed":
-        record["provider"] = {"before": "mixed", "after": "openai"}
-        provider = "openai"
-    previous = _without(previous, flags=(), options=("--provider",)) + [f"--provider={provider}"]
+    target_provider = "openai" if provider == "mixed" else provider
+    if target_provider != provider:
+        record["provider"] = {"before": provider, "after": target_provider}
+    if target_provider != provider or target_provider != parsed.provider:
+        previous = _without(previous, flags=(), options=("--provider",)) + [f"--provider={target_provider}"]
     # 許可は、省けば前回のものをそのまま引き継ぎ（対象もそのまま。範囲を広げない）、渡せば入れ替える。[] は明示の解除
     overrides = dict(overrides)
     permits = overrides.pop("permits", None)
