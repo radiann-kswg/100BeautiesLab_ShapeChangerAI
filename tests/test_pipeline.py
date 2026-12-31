@@ -244,13 +244,13 @@ def test_quick_run_leaves_three_logs_and_images():
                           generate=fake)
         assert code == 0
         (run_dir,) = Path(tmp).iterdir()
-        assert "_mixed_mode08_NumberTales-57" in run_dir.name
+        assert "_openai_mode08_NumberTales-57" in run_dir.name
         names = sorted(p.name for p in run_dir.iterdir())
         # JPEG 実体は拡張子を .jpg に直して保存する
         assert names == ["mode08_NumberTales-57_01.jpg", "mode08_NumberTales-57_02.jpg",
                          "notes.md", "prompt.txt", "run_meta.json"]
         meta = json.loads((run_dir / "run_meta.json").read_text(encoding="utf-8"))
-        assert meta["status"] == "ok" and meta["model"] == "fake-model" and meta["service"] == "mixed"
+        assert meta["status"] == "ok" and meta["model"] == "fake-model" and meta["service"] == "openai"
         (subject,) = meta["subjects"]
         assert subject["character"]["identity"] == "57" and subject["ai_training_gate"]["allowed"] is True
         assert subject["shape"]["mode"] == 8 and meta["revisions"] == ["顔を大きく", "尾を 7 本に"]
@@ -500,6 +500,30 @@ def test_a_run_still_draws_when_every_inspection_fails():
     # 閉じた目は、瞳の欠落に数えさせない（GeneratorsAI 2a82897 と同じ）
     inspections = [text for text in asked if "検査係" in text]
     assert inspections and all(correction_generator._CLOSED_EYES_RULE in text for text in inspections)
+
+
+def test_default_provider_is_openai_and_never_reaches_gemini():
+    from src.gemini import generate as gemini
+    from src.openai import generate as openai
+
+    args = shape_pipeline.build_parser().parse_args(["--badge", "57", "--mode", "4"])
+    assert args.provider == "openai"
+    calls = []
+
+    def refuse(prompt, **kwargs):
+        calls.append(kwargs["stem"])
+        raise ProviderError("GPT Image down")
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("既定の実行が Gemini を呼んだ")
+
+    with patch.object(openai, "generate_images", refuse), patch.object(gemini, "generate_images", forbidden), \
+            tempfile.TemporaryDirectory() as tmp:
+        final, rough, model = shape_pipeline._provider(args.provider)
+        assert final is refuse and rough is refuse and model == openai.resolve_model()
+        # GPT Image が失敗しても、Gemini へ回さずに失敗で終わる
+        code, _, _ = _run(["--badge", "57", "--mode", "4", "--skip-canva", "--out", tmp], vision=_fake_vision([_OK]))
+    assert code != 0 and calls
 
 
 def test_mixed_provider_draws_roughs_with_gpt_image_and_finals_with_gemini():
@@ -796,7 +820,7 @@ def test_joint_run_inspects_each_character_then_draws_them_together():
         assert code == 0, out
         assert "識別記号の取り違え" in out
         (run_dir,) = Path(tmp).iterdir()
-        assert run_dir.name.endswith("_mixed_joint_NumberTales-85_NumberTales-73")
+        assert run_dir.name.endswith("_openai_joint_NumberTales-85_NumberTales-73")
         for index, slug in enumerate(("NumberTales-85", "NumberTales-73"), start=1):
             root = run_dir / f"char_{slug}_{index:02d}"
             assert (root / "stage3_rough" / "rough_02.png").is_file()   # 1 体あたり 2 枚

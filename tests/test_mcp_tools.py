@@ -93,6 +93,15 @@ def test_connector_accepts_all_seven_supported_input_image_roles():
         raise AssertionError("7 枚を超える入力画像を受け付けた")
 
 
+def test_connector_defaults_to_openai_in_every_input():
+    from src.mcp_server import server
+
+    models = [model for model in vars(server).values()
+              if isinstance(model, type) and "provider" in getattr(model, "model_fields", {})]
+    assert {server.GenerateCharacterInput, server.GenerateJointInput, server.GenerateFromNaturalInput} <= set(models)
+    assert {model.model_fields["provider"].default for model in models} == {"openai"}
+
+
 def test_job_runs_the_pipeline_and_publishes_the_finals():
     with tempfile.TemporaryDirectory() as tmp, _outputs(tmp):
         def pipeline(argv, **hooks):
