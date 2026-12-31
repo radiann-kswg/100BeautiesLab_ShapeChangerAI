@@ -144,18 +144,19 @@ def _draw_roughs(generator: Generator, rougher: Generator, prompt: str, *, count
 def _provider(name: str) -> tuple[Generator, Generator, str]:
     """(清書を描く生成器, ラフを描いて直す生成器, 記録するモデル名) を返す。
 
+    ``openai``（既定）は、ラフから清書までを GPT Image だけで描き、失敗しても Gemini へは回さない。
     ``mixed`` は、ラフ（Stage 3）の 1 体あたり 1 枚と清書とその描き直し・部分修正（Stage 5）を Gemini、残りのラフ・
     Stage 4 の作り直しと部分修正・加筆の起点の編集（--quick の改稿）を GPT Image が描く。GPT Image が失敗したら Gemini で描く。
     2026-12-02: 同じ指示で描き比べ、ラフの役目である形は GPT Image のほうが正確だった。完成画像を GPT Image で編集すると
     線と塗りが清書と揃わなかった。2026-12-03: ラフを全部 GPT Image にした版で作風と描き込みが落ちたため、Gemini のラフを
     1 枚残し、清書へは Stage 4 の並びの先頭のラフを、作風の採点で色付きか白黒にして渡す（final_generator.select_roughs）。
     """
-    from ..gemini import generate as gemini
-    if name == "gemini":
-        return gemini.generate_images, gemini.generate_images, gemini.resolve_model()
     from ..openai import generate as openai
     if name == "openai":
         return openai.generate_images, openai.generate_images, openai.resolve_model()
+    from ..gemini import generate as gemini
+    if name == "gemini":
+        return gemini.generate_images, gemini.generate_images, gemini.resolve_model()
     return (gemini.generate_images, _with_fallback(openai.generate_images, gemini.generate_images),
             f"{gemini.resolve_model()}（清書） + {openai.resolve_model()}（ラフと修正）")
 
@@ -331,7 +332,7 @@ def build_parser(*, allow_abbrev: bool = True) -> argparse.ArgumentParser:
                               "作品コード-バッジ NTS-78）。作品をまたぐ合同で複数の作品が要許可にしている項目は、対象が要る")
 
     run = parser.add_argument_group("実行")
-    run.add_argument("--provider", choices=PROVIDERS, default="mixed")
+    run.add_argument("--provider", choices=PROVIDERS, default="openai")
     run.add_argument("--count", type=int, default=1, help="完成画像の枚数（1〜4）")
     run.add_argument("--rough-count", type=int, help="Stage 3 のラフの枚数（1〜5。既定は単体 3、合同は 1 体あたり 2）")
     run.add_argument("--iterate-from", default="", metavar="実行フォルダー|画像",

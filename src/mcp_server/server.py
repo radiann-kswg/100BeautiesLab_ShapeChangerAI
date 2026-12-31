@@ -75,8 +75,8 @@ if _oauth_provider:
 Limb = Literal["keep", "fold", "hide"]
 Appendages = Literal["keep", "integrate"]
 Provider = Literal["gemini", "openai", "mixed"]
-_PROVIDER = ("画像モデル。mixed（既定。ラフは 1 体あたり 1 枚を Gemini、残りと Stage 4 の作り直しと部分修正・"
-             "加筆の起点の編集は GPT Image、清書とその描き直し・部分修正は Gemini。GPT Image が失敗したら Gemini で描く）")
+_PROVIDER = ("画像モデル。openai（既定。ラフから清書まで GPT Image）。gemini と mixed も指定できるが、Gemini API が要る"
+             "（mixed は、ラフの 1 体あたり 1 枚と清書とその描き直し・部分修正を Gemini、残りを GPT Image が描く）")
 ImageRole = Literal["base", "markup", "composition", "reference", "object"]
 Provenance = Literal["own_generated", "own_work", "own_photo", "cc0", "public_domain"]
 _TRIPO_CHECK = ("true にすると、完成画像を Tripo で 3D にし、収納・非表示の手足が形の外へ出ていないかを記録する"
@@ -162,7 +162,7 @@ class _Common(_Base):
     rough_count: Optional[int] = Field(None, ge=1, le=5, description="ラフの枚数（既定は単体 3、合同は 1 体あたり 2）")
     skip_canva: bool = Field(False, description="Canva 仕上げを省く")
     tripo_check: bool = Field(True, description=_TRIPO_CHECK)
-    provider: Provider = Field("mixed", description=_PROVIDER)
+    provider: Provider = Field("openai", description=_PROVIDER)
     work: Optional[str] = Field(None, description="作品キー（例: NumberTales, SinisterChangingGirls）")
 
 
@@ -298,7 +298,7 @@ class GenerateJointInput(_Common):
 class GenerateFromNaturalInput(_Base):
     request: str = Field(..., min_length=2, max_length=600, description="例: 85(ハッコ)が箱化している様子")
     work: Optional[str] = None
-    provider: Provider = Field("mixed", description=_PROVIDER)
+    provider: Provider = Field("openai", description=_PROVIDER)
     skip_canva: bool = False
     tripo_check: bool = Field(True, description=_TRIPO_CHECK)
     permits: list[str] = _permits_field()
@@ -452,7 +452,8 @@ async def shapechange_iterate(params: IterateInput) -> str:
     """以前の実行と同じ指定で、その完成画像を起点に Stage 3〜5 をやり直す。課金を伴う。
     変える点は revisions の文か、起点の画像に赤で描き込んだ画像（images の role: markup）で伝える。両方あれば両方使う。
     腕・脚・表情・parts・tail_layout・形態（form）などの描き方の指定は、同じ名前の引数で上書きできる（合同は subjects に index を添える）。
-    quick: true は起点の画像の編集 1 回だけ。サーバーが止まったあとの実行も、GCS に残っていれば起点にできる。"""
+    quick: true は起点の画像の編集 1 回だけ。サーバーが止まったあとの実行も、GCS に残っていれば起点にできる。
+    画像モデルは前回の指定を引き継ぐ。mixed だけは openai に読み替え、overrides に出す。"""
     changes, subject_changes = params.changes(), params.subject_changes()
     if not (params.revisions or changes or subject_changes or any(image.role == "markup" for image in params.images)):
         return _json({"status": "error", "message": "revisions（変える点）、赤入れ画像（images の role: markup）、"
