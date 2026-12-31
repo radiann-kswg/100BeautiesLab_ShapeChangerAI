@@ -452,7 +452,8 @@ async def shapechange_iterate(params: IterateInput) -> str:
     """以前の実行と同じ指定で、その完成画像を起点に Stage 3〜5 をやり直す。課金を伴う。
     変える点は revisions の文か、起点の画像に赤で描き込んだ画像（images の role: markup）で伝える。両方あれば両方使う。
     腕・脚・表情・parts・tail_layout・形態（form）などの描き方の指定は、同じ名前の引数で上書きできる（合同は subjects に index を添える）。
-    quick: true は起点の画像の編集 1 回だけ。サーバーが止まったあとの実行も、GCS に残っていれば起点にできる。"""
+    quick: true は起点の画像の編集 1 回だけ。サーバーが止まったあとの実行も、GCS に残っていれば起点にできる。
+    画像モデルは前回の指定を引き継ぐ。mixed だけは openai に読み替え、overrides に出す。"""
     changes, subject_changes = params.changes(), params.subject_changes()
     if not (params.revisions or changes or subject_changes or any(image.role == "markup" for image in params.images)):
         return _json({"status": "error", "message": "revisions（変える点）、赤入れ画像（images の role: markup）、"

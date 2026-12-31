@@ -183,6 +183,23 @@ def test_iterating_quick_run_removes_quick_flag():
     assert argv[:2] == ["--badge=57", "--mode=4"]
 
 
+def test_iterating_a_mixed_run_moves_to_openai_and_records_it():
+    parse = shape_pipeline.build_parser().parse_args
+    with tempfile.TemporaryDirectory() as tmp, _outputs(tmp):
+        for given, expected in ((["--provider=mixed"], "openai"), (["--provider", "mixed"], "openai"),
+                                (["--provider=gemini"], "gemini"), (["--provider=openai"], "openai")):
+            run_dir = Path(tmp) / "earlier"
+            run_dir.mkdir(exist_ok=True)
+            (run_dir / "run_meta.json").write_text(
+                json.dumps({"argv": ["--badge=57", *given, "--mode=4"]}), encoding="utf-8")
+            args = parse(tools.iterate_argv("earlier", ["顔を大きく"], {}, {"arms": "hide"}))
+            record = json.loads(args.overrides)
+            assert args.provider == expected and args.badge == "57" and args.mode is not None
+            assert "arms" in record                      # ほかの上書きの記録と並べて残す
+            assert record.get("provider") == (
+                {"before": "mixed", "after": "openai"} if "mixed" in given[-1] else None)
+
+
 def test_remote_names_keep_joint_character_directories():
     first = tools.output_sink._remote_name(
         Path("/run/char_NumberTales-85/stage3_rough/rough_01.png"), "run-stage3"
